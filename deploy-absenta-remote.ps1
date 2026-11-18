@@ -1,4 +1,4 @@
-# deploy-absenta-remote.ps1 - Skrip Deploy Project Absenta Terisolasi (VPS Linux)
+﻿# deploy-absenta-remote.ps1 - Skrip Deploy Project Absenta Terisolasi (VPS Linux)
 # Hanya untuk men-deploy Project Absenta (Full Stack) secara remote via SSH
 
 param (
@@ -1223,9 +1223,43 @@ npm run build
 cd ..
 pm2 delete ecosystem.config.js || true
 pm2 start ecosystem.config.js --update-env
+
+# Kunci Enterprise Tuning Redis pada Server Baru
+echo "🔒 Mengunci Enterprise Tuning Redis (4GB, volatile-lru)..."
+redis-cli config set maxmemory 4gb 2>/dev/null || true
+redis-cli config set maxmemory-policy volatile-lru 2>/dev/null || true
+redis-cli config rewrite 2>/dev/null || true
+echo "✅ Redis Enterprise Tuning Terkunci (maxmemory: 4GB, policy: volatile-lru)."
 echo '$SUDO_PASS' | sudo -S env PATH=`${PATH}:/usr/bin /usr/lib/node_modules/pm2/bin/pm2 startup systemd -u $NEW_USER --hp /home/$NEW_USER 2>/dev/null || \
 echo '$SUDO_PASS' | sudo -S env PATH=`${PATH}:/usr/local/bin pm2 startup systemd -u $NEW_USER --hp /home/$NEW_USER 2>/dev/null || true
 pm2 save
+
+# ============================================================
+# SETUP STAGING SANDBOX & DEPLOY-SAFE PIPELINE
+# ============================================================
+echo "=== MENYIAPKAN ISOLATED STAGING SANDBOX & SAFE DEPLOY PIPELINE ==="
+if [ ! -d "/var/www/$TARGET_SUBDIR-staging" ]; then
+    echo "Mengkloning repository untuk staging sandbox..."
+    git clone /var/www/$TARGET_SUBDIR /var/www/$TARGET_SUBDIR-staging
+    cd /var/www/$TARGET_SUBDIR-staging
+    git remote set-url origin $REPO_URL
+    ln -sfn /var/www/$TARGET_SUBDIR/absenta_frontend/node_modules /var/www/$TARGET_SUBDIR-staging/absenta_frontend/node_modules
+    ln -sfn /var/www/$TARGET_SUBDIR/absenta_backend/node_modules /var/www/$TARGET_SUBDIR-staging/absenta_backend/node_modules
+    cp /var/www/$TARGET_SUBDIR/absenta_frontend/.env* /var/www/$TARGET_SUBDIR-staging/absenta_frontend/ 2>/dev/null || true
+    cp /var/www/$TARGET_SUBDIR/absenta_backend/.env* /var/www/$TARGET_SUBDIR-staging/absenta_backend/ 2>/dev/null || true
+    echo 'node_modules' >> /var/www/$TARGET_SUBDIR-staging/.git/info/exclude
+    echo 'absenta_backend/node_modules' >> /var/www/$TARGET_SUBDIR-staging/.git/info/exclude
+    echo 'absenta_frontend/node_modules' >> /var/www/$TARGET_SUBDIR-staging/.git/info/exclude
+    echo '$SUDO_PASS' | sudo -S chown -R ${NEW_USER}:${NEW_USER} /var/www/$TARGET_SUBDIR-staging
+fi
+
+# Pasang script /var/www/deploy-safe.sh
+if [ -f "/var/www/$TARGET_SUBDIR/scripts/deploy-safe.sh" ]; then
+    echo '$SUDO_PASS' | sudo -S cp /var/www/$TARGET_SUBDIR/scripts/deploy-safe.sh /var/www/deploy-safe.sh
+    echo '$SUDO_PASS' | sudo -S chmod +x /var/www/deploy-safe.sh
+    echo '$SUDO_PASS' | sudo -S chown ${NEW_USER}:${NEW_USER} /var/www/deploy-safe.sh
+    echo "✅ Pipeline Staging Sandbox & /var/www/deploy-safe.sh berhasil dipasang!"
+fi
 
 # Configure Caddyfile
 echo "=== MENGONFIGURASI CADDY WEB SERVER & REVERSE PROXY ==="

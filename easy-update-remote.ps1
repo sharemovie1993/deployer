@@ -1,4 +1,4 @@
-# easy-update-remote.ps1 - Skrip Update Cepat Remote (VPS Linux)
+﻿# easy-update-remote.ps1 - Skrip Update Cepat Remote (VPS Linux)
 # Melakukan git pull, build backend/frontend, prisma sync, dan restart PM2 di VPS
 
 param(
@@ -253,26 +253,34 @@ if [ -n "`$OLD_COMMIT" ] && [ -n "`$CHANGED_FILES" ]; then
     fi
 fi
 
-# Ensure MinIO S3 Storage Server is installed & running
-if [ -f /tmp/setup-minio.sh ]; then
-    echo "Memeriksa & mengaktifkan MinIO Self-Hosted S3 Storage Server..."
-    chmod +x /tmp/setup-minio.sh
-    echo '$SUDO_PASS' | sudo -S bash /tmp/setup-minio.sh || true
-elif [ -f /var/www/$TARGET_SUBDIR/deployer/setup-minio.sh ]; then
-    echo "Memeriksa & mengaktifkan MinIO Self-Hosted S3 Storage Server..."
-    chmod +x /var/www/$TARGET_SUBDIR/deployer/setup-minio.sh || true
-    echo '$SUDO_PASS' | sudo -S bash /var/www/$TARGET_SUBDIR/deployer/setup-minio.sh || true
+# Ensure MinIO S3 Storage Server is installed & running (Idempotent Guard)
+if command -v minio >/dev/null 2>&1 && [ -f /usr/local/bin/minio ] && systemctl is-active --quiet minio 2>/dev/null; then
+    echo "✓ MinIO Self-Hosted S3 Storage Server sudah terpasang dan aktif (Idempotent: Skip setup)."
+else
+    if [ -f /tmp/setup-minio.sh ]; then
+        echo "Memeriksa & mengaktifkan MinIO Self-Hosted S3 Storage Server..."
+        chmod +x /tmp/setup-minio.sh
+        echo '$SUDO_PASS' | sudo -S bash /tmp/setup-minio.sh || true
+    elif [ -f /var/www/$TARGET_SUBDIR/deployer/setup-minio.sh ]; then
+        echo "Memeriksa & mengaktifkan MinIO Self-Hosted S3 Storage Server..."
+        chmod +x /var/www/$TARGET_SUBDIR/deployer/setup-minio.sh || true
+        echo '$SUDO_PASS' | sudo -S bash /var/www/$TARGET_SUBDIR/deployer/setup-minio.sh || true
+    fi
 fi
 
-# Ensure Coturn WebRTC STUN/TURN Relay Server is installed & running
-if [ -f /tmp/setup-coturn.sh ]; then
-    echo "Memeriksa & mengaktifkan Coturn WebRTC STUN/TURN Relay Server..."
-    chmod +x /tmp/setup-coturn.sh
-    echo '$SUDO_PASS' | sudo -S bash /tmp/setup-coturn.sh || true
-elif [ -f /var/www/$TARGET_SUBDIR/deployer/setup-coturn.sh ]; then
-    echo "Memeriksa & mengaktifkan Coturn WebRTC STUN/TURN Relay Server..."
-    chmod +x /var/www/$TARGET_SUBDIR/deployer/setup-coturn.sh || true
-    echo '$SUDO_PASS' | sudo -S bash /var/www/$TARGET_SUBDIR/deployer/setup-coturn.sh || true
+# Ensure Coturn WebRTC STUN/TURN Relay Server is installed & running (Idempotent Guard)
+if command -v turnserver >/dev/null 2>&1 && [ -f /etc/turnserver.conf ] && systemctl is-active --quiet coturn 2>/dev/null; then
+    echo "✓ Coturn WebRTC STUN/TURN Relay Server sudah terpasang dan aktif (Idempotent: Skip setup)."
+else
+    if [ -f /tmp/setup-coturn.sh ]; then
+        echo "Memeriksa & mengaktifkan Coturn WebRTC STUN/TURN Relay Server..."
+        chmod +x /tmp/setup-coturn.sh
+        echo '$SUDO_PASS' | sudo -S bash /tmp/setup-coturn.sh || true
+    elif [ -f /var/www/$TARGET_SUBDIR/deployer/setup-coturn.sh ]; then
+        echo "Memeriksa & mengaktifkan Coturn WebRTC STUN/TURN Relay Server..."
+        chmod +x /var/www/$TARGET_SUBDIR/deployer/setup-coturn.sh || true
+        echo '$SUDO_PASS' | sudo -S bash /var/www/$TARGET_SUBDIR/deployer/setup-coturn.sh || true
+    fi
 fi
 
 # Ensure Backend .env has Coturn TURN variables
@@ -433,11 +441,38 @@ echo "Memuat ulang layanan PM2..."
 pm2 reload ecosystem.config.js --update-env || pm2 start ecosystem.config.js --update-env || pm2 reload all
 pm2 save
 
+# 3b. Verifikasi & Kunci Enterprise Tuning Redis (CBT High-Concurrency Guard)
+echo "🔒 Mengunci Enterprise Tuning Redis (4GB, volatile-lru)..."
+redis-cli config set maxmemory 4gb 2>/dev/null || true
+redis-cli config set maxmemory-policy volatile-lru 2>/dev/null || true
+redis-cli config rewrite 2>/dev/null || true
+echo "✅ Redis Enterprise Tuning Terkunci (maxmemory: 4GB, policy: volatile-lru)."
+
 # Pastikan PM2 terdaftar di systemd startup (agar tetap jalan setelah reboot)
 echo "Memastikan PM2 startup systemd terdaftar..."
 echo '$SUDO_PASS' | sudo -S env PATH=\${PATH}:/usr/bin /usr/lib/node_modules/pm2/bin/pm2 startup systemd -u $NEW_USER --hp /home/$NEW_USER 2>/dev/null || \
 echo '$SUDO_PASS' | sudo -S env PATH=\${PATH}:/usr/local/bin pm2 startup systemd -u $NEW_USER --hp /home/$NEW_USER 2>/dev/null || true
 pm2 save
+
+# 3c. Pastikan Staging Sandbox & deploy-safe.sh terpasang
+if [ "$IS_ABSENTA" = true ]; then
+    if [ ! -d "/var/www/$TARGET_SUBDIR-staging" ]; then
+        echo "Menginisialisasi Staging Sandbox /var/www/$TARGET_SUBDIR-staging..."
+        git clone /var/www/$TARGET_SUBDIR /var/www/$TARGET_SUBDIR-staging 2>/dev/null || true
+        if [ -d "/var/www/$TARGET_SUBDIR-staging" ]; then
+            cd /var/www/$TARGET_SUBDIR-staging
+            ln -sfn /var/www/$TARGET_SUBDIR/absenta_frontend/node_modules absenta_frontend/node_modules 2>/dev/null || true
+            ln -sfn /var/www/$TARGET_SUBDIR/absenta_backend/node_modules absenta_backend/node_modules 2>/dev/null || true
+            cp /var/www/$TARGET_SUBDIR/absenta_frontend/.env* absenta_frontend/ 2>/dev/null || true
+            cp /var/www/$TARGET_SUBDIR/absenta_backend/.env* absenta_backend/ 2>/dev/null || true
+            cd /var/www/$TARGET_SUBDIR
+        fi
+    fi
+    if [ -f "/var/www/$TARGET_SUBDIR/scripts/deploy-safe.sh" ] && [ ! -f "/var/www/deploy-safe.sh" ]; then
+        cp /var/www/$TARGET_SUBDIR/scripts/deploy-safe.sh /var/www/deploy-safe.sh 2>/dev/null || true
+        chmod +x /var/www/deploy-safe.sh 2>/dev/null || true
+    fi
+fi
 
 # ─── TUNNEL & SERVICE WATCHDOG (Auto-Recovery) ───────────────────────────────
 echo "Memasang/memperbarui Absenta Tunnel Watchdog..."
