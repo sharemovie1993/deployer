@@ -628,6 +628,95 @@ function runClusterDeployment(switchOnly = false) {
     };
 }
 
+function runOtaMobileRelease() {
+    const notes = prompt(
+        'Catatan Rilis OTA Mobile (opsional, untuk riwayat versi di ota.absenta.id):',
+        'Pembaruan stabilitas, CBT, Denah & Safe-Area Mobile'
+    );
+    if (notes === null) return;
+
+    const termOutput = document.getElementById('cluster-terminal-output');
+    const termBadge = document.getElementById('cluster-status-badge');
+    const otaBtn = document.getElementById('btn-run-ota-release');
+    const deployBtn = document.getElementById('btn-run-cluster-deploy');
+    const switchBtn = document.getElementById('btn-run-cluster-switch');
+
+    if (termOutput) termOutput.innerHTML = '';
+    if (termBadge) {
+        termBadge.textContent = '📱 MERILIS OTA MOBILE...';
+        termBadge.className = 'badge badge-info';
+    }
+    if (otaBtn) otaBtn.disabled = true;
+    if (deployBtn) deployBtn.disabled = true;
+    if (switchBtn) switchBtn.disabled = true;
+
+    setClusterProgressBar(20, 'OTA Mobile: Membangun bundle frontend & mengunggah ke ota.absenta.id...');
+
+    if (clusterEventSource) clusterEventSource.close();
+    const url = `/api/stream-ota-release?notes=${encodeURIComponent(notes.trim() || 'Pembaruan rutin fitur dan stabilitas Absenta')}`;
+    clusterEventSource = new EventSource(url);
+
+    function appendOtaLine(line, color = '#e2e8f0', bold = false) {
+        if (!termOutput) return;
+        const div = document.createElement('div');
+        div.className = 'term-line';
+        div.style.cssText = `padding:2px 6px;border-left:3px solid #a78bfa;color:${color};${bold ? 'font-weight:700;' : ''}`;
+        div.textContent = line;
+        termOutput.appendChild(div);
+        termOutput.scrollTop = termOutput.scrollHeight;
+    }
+
+    clusterEventSource.onmessage = function (e) {
+        const data = e.data;
+        if (data.startsWith(': heartbeat')) return;
+
+        if (data.includes('[OTA_COMPLETE]')) {
+            setClusterProgressBar(100, '✅ Rilis OTA Mobile sukses dipublikasikan ke ota.absenta.id!');
+            appendOtaLine(data, '#4ade80', true);
+            if (termBadge) {
+                termBadge.textContent = '🟢 OTA RILIS SUKSES';
+                termBadge.className = 'badge badge-success';
+            }
+            if (otaBtn) otaBtn.disabled = false;
+            if (deployBtn) deployBtn.disabled = false;
+            if (switchBtn) switchBtn.disabled = false;
+            clusterEventSource.close();
+            return;
+        }
+
+        if (data.includes('[OTA_FAILED]')) {
+            setClusterProgressBar(100, '❌ Rilis OTA Mobile gagal. Periksa log terminal di bawah.');
+            appendOtaLine(data, '#f87171', true);
+            if (termBadge) {
+                termBadge.textContent = '🔴 OTA GAGAL';
+                termBadge.className = 'badge badge-danger';
+            }
+            if (otaBtn) otaBtn.disabled = false;
+            if (deployBtn) deployBtn.disabled = false;
+            if (switchBtn) switchBtn.disabled = false;
+            clusterEventSource.close();
+            return;
+        }
+
+        if (data.includes('[ERROR]') || data.includes('❌')) {
+            appendOtaLine(data, '#f87171');
+        } else if (data.includes('✅') || data.includes('SUKSES')) {
+            appendOtaLine(data, '#4ade80', true);
+        } else if (data.includes('===')) {
+            appendOtaLine(data, '#facc15', true);
+        } else {
+            appendOtaLine(data);
+        }
+    };
+
+    clusterEventSource.onerror = function () {
+        if (otaBtn) otaBtn.disabled = false;
+        if (deployBtn) deployBtn.disabled = false;
+        if (switchBtn) switchBtn.disabled = false;
+        if (clusterEventSource) clusterEventSource.close();
+    };
+}
+
 async function testClusterConnectivity() {
     const presetSelect = document.getElementById('cluster-preset-select');
     const presetId = presetSelect ? presetSelect.value : (window.activePresetId || '');

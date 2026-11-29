@@ -255,7 +255,7 @@ function handleStreamInstall(req, res, installParams) {
             '-TargetUser', installParams.vpsUser || 'asepsuryadi',
             '-KeyPath', keyPath,
             '-SudoPass', installParams.vpsSudoPass || '',
-            '-DeployScenario', installParams.deployScenario || 'onpremise',
+            '-DeployScenario', installParams.deployScenario || 'saas-local',
             '-TargetDomain', installParams.targetDomain || '',
             '-BackendPort', installParams.backendPort || '3003',
             '-FrontendPort', installParams.frontendPort || '5175',
@@ -282,7 +282,7 @@ function handleStreamInstall(req, res, installParams) {
             '-BackendPort', installParams.backendPort || '3003',
             '-FrontendPort', installParams.frontendPort || '5175',
             '-ServerDomain', installParams.targetDomain || 'localhost',
-            '-DeployScenario', installParams.deployScenario || 'onpremise',
+            '-DeployScenario', installParams.deployScenario || 'saas-local',
             '-NodeName', installParams.schoolName || 'absenta-node-1'
         ];
     }
@@ -330,13 +330,29 @@ function handleStreamInstall(req, res, installParams) {
 }
 
 function handleStreamClusterInstall(req, res, parsedUrl) {
-    const apiNodes = (parsedUrl.searchParams.get('apiNodes') || '10.10.10.99').split(',').map(s => s.trim()).filter(Boolean);
-    const waNode = parsedUrl.searchParams.get('waNode') || '10.10.10.99';
-    const loadBalancerNode = parsedUrl.searchParams.get('loadBalancerNode') || '10.10.10.99';
-    const dbNode = parsedUrl.searchParams.get('dbNode') || '10.10.10.99';
-    const targetUser = parsedUrl.searchParams.get('targetUser') || 'asepsuryadi';
-    const keyPath = parsedUrl.searchParams.get('keyPath') || path.join(ROOT_DIR, 'nginxonly.pem');
-    const sudoPass = parsedUrl.searchParams.get('sudoPass') || '1';
+    const presets = getPresets();
+    const presetId = parsedUrl.searchParams.get('presetId');
+    const activePreset = (presetId && presets.find(p => p.id === presetId)) || presets.find(p => p.project !== 'licensing') || presets[0] || {};
+    const defaultIp = activePreset.vpsIp || '';
+    const defaultUser = activePreset.vpsUser || '';
+    const defaultKey = activePreset.vpsKeyPath || activePreset.sshKeyChoice || 'nginxonly.pem';
+    const defaultSudo = activePreset.vpsSudoPass || '1';
+
+    const apiNodes = (parsedUrl.searchParams.get('apiNodes') || defaultIp).split(',').map(s => s.trim()).filter(Boolean);
+    const waNode = parsedUrl.searchParams.get('waNode') || defaultIp;
+    const loadBalancerNode = parsedUrl.searchParams.get('loadBalancerNode') || defaultIp;
+    const dbNode = parsedUrl.searchParams.get('dbNode') || defaultIp;
+    const targetUser = parsedUrl.searchParams.get('targetUser') || defaultUser;
+    const rawKey = parsedUrl.searchParams.get('keyPath') || defaultKey;
+    const sudoPass = parsedUrl.searchParams.get('sudoPass') || defaultSudo;
+    const switchOnly = parsedUrl.searchParams.get('switchOnly') === 'true';
+
+    let keyPath = rawKey;
+    try {
+        keyPath = createSafeKeyFile(rawKey);
+    } catch (e) {
+        keyPath = path.isAbsolute(rawKey) ? rawKey : path.join(ROOT_DIR, rawKey);
+    }
 
     res.writeHead(200, {
         'Content-Type': 'text/event-stream',
@@ -356,8 +372,12 @@ function handleStreamClusterInstall(req, res, parsedUrl) {
         '-KeyPath', keyPath,
         '-SudoPass', sudoPass
     ];
+    if (switchOnly) {
+        psArgs.push('-SwitchOnly');
+    }
 
-    const logMsg = `[CLUSTER_DEPLOY] Memulai Multi-Node Cluster Deployment...\nAPI Nodes: ${apiNodes.join(', ')}\nWA Node: ${waNode}\nLoad Balancer: ${loadBalancerNode}\nDB Node: ${dbNode}\n\n`;
+    const modeDesc = switchOnly ? '⚡ Update Saklar Load Balancer Instan (Switch-Only)' : '🚀 Full Multi-Node Provisioning & Zero-Touch .env Sync';
+    const logMsg = `[CLUSTER_DEPLOY] Memulai ${modeDesc}...\nAPI Nodes: ${apiNodes.join(', ')}\nWA Node: ${waNode}\nLoad Balancer: ${loadBalancerNode}\nDB Node: ${dbNode}\n\n`;
     res.write(`data: ${logMsg.replace(/\n/g, '\ndata: ')}\n\n`);
 
     const heartbeat = setInterval(() => {
@@ -985,6 +1005,69 @@ function handleStreamFactoryReset(req, res, parsedUrl) {
     });
 }
 
+function handleStreamOtaRelease(req, res, parsedUrl) {
+    const releaseNotes = parsedUrl.searchParams.get('notes') || 'Pembaruan rutin fitur dan stabilitas Absenta';
+    const skipBuild = parsedUrl.searchParams.get('skipBuild') === 'true';
+
+    res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive'
+    });
+
+    const psArgs = [
+        '-ExecutionPolicy', 'Bypass',
+        '-File', path.join(ROOT_DIR, 'easy-update-ota.ps1'),
+        '-Silent',
+        '-ReleaseNotes', releaseNotes
+    ];
+    if (skipBuild) {
+        psArgs.push('-SkipBuild');
+    }
+
+    const initMsg = `[OTA] Memulai Rilis Bundle OTA Mobile ke Server OTA (103.127.133.113 / ota.absenta.id)...`;
+    res.write(`data: ${initMsg}\n\n`);
+
+    const heartbeat = setInterval(() => {
+        res.write(': heartbeat\n\n');
+    }, 10000);
+
+    const psProcess = spawn('powershell.exe', psArgs);
+
+    psProcess.stdout.on('data', (data) => {
+        const lines = data.toString().split('\n');
+        lines.forEach(line => {
+            if (line.trim()) {
+                res.write(`data: ${line.trim()}\n\n`);
+            }
+        });
+    });
+
+    psProcess.stderr.on('data', (data) => {
+        const lines = data.toString().split('\n');
+        lines.forEach(line => {
+            if (line.trim()) {
+                res.write(`data: [ERROR] ${line.trim()}\n\n`);
+            }
+        });
+    });
+
+    psProcess.on('close', (code) => {
+        clearInterval(heartbeat);
+        if (code === 0) {
+            res.write(`data: [OTA_COMPLETE] Rilis OTA Mobile berhasil dipublikasikan ke ota.absenta.id!\n\n`);
+        } else {
+            res.write(`data: [OTA_FAILED] Rilis OTA gagal dengan kode error: ${code}\n\n`);
+        }
+        res.end();
+    });
+
+    req.on('close', () => {
+        clearInterval(heartbeat);
+        try { psProcess.kill(); } catch {}
+    });
+}
+
 module.exports = {
     handleStreamQuickUpdate,
     handleStreamSeedWilayah,
@@ -997,6 +1080,7 @@ module.exports = {
     handleStreamTuning,
     handleStreamUpdateDomain,
     handleStreamFactoryReset,
+    handleStreamOtaRelease,
     cancelProcess
 };
 

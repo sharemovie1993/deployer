@@ -5,10 +5,11 @@ const { handleGetPresets, handleSavePreset, handleDeletePreset } = require('./co
 const { handleTestConnection, handleFixPortConflict, handleCheckDomainConfig } = require('./controllers/connection.controller');
 const { handleServerHealth, handlePm2List, handleRestartService, handleFlushPm2Logs } = require('./controllers/health.controller');
 const { handleAuditTunnels, handleFixTunnels, handleCleanGhostTunnels, handleRemoveSelectedTunnel, handleWatchdogStatus } = require('./controllers/tunnel.controller');
-const { handleBrowseFile, handleTestSsh, handleTestDb, handleCreateDb, handleRegisterLicense, handleVerifyLicense, handleRequestMigrationOtp, handleConfirmMigrationOtp, handleSaveConfig, handleTestClusterNodes } = require('./controllers/installer.controller');
+const { handleBrowseFile, handleTestSsh, handleTestDb, handleCreateDb, handleRegisterLicense, handleVerifyLicense, handleRequestMigrationOtp, handleConfirmMigrationOtp, handleSaveConfig, handleTestClusterNodes, handleTestLoadBalancer } = require('./controllers/installer.controller');
 const { handleAuditHardeningTuning } = require('./controllers/audit.controller');
 const { handleBenchmarkIops } = require('./controllers/benchmark.controller');
 const { handleGetGitStatus } = require('./controllers/git.controller');
+const { handleStreamCbtStressTest, handleStopCbtStressTest } = require('./controllers/stress.controller');
 
 const {
     handleStreamQuickUpdate,
@@ -22,6 +23,7 @@ const {
     handleStreamTuning,
     handleStreamUpdateDomain,
     handleStreamFactoryReset,
+    handleStreamOtaRelease,
     cancelProcess
 } = require('./sse');
 
@@ -134,6 +136,9 @@ function handleRequest(req, res) {
     if (pathname === '/api/confirm-migration-otp' && req.method === 'POST') return handleConfirmMigrationOtp(req, res);
     if (pathname === '/api/save-config' && req.method === 'POST') return handleSaveConfig(req, res);
     if (pathname === '/api/test-cluster-nodes' && req.method === 'POST') return handleTestClusterNodes(req, res);
+    if (pathname === '/api/test-load-balancer' && req.method === 'POST') return handleTestLoadBalancer(req, res);
+    if (pathname === '/api/stream-cbt-stress' && req.method === 'GET') return handleStreamCbtStressTest(req, res, parsedUrl);
+    if (pathname === '/api/stop-cbt-stress' && req.method === 'POST') return handleStopCbtStressTest(req, res);
 
     // 6. Hardening & Tuning Audit API
     if (pathname === '/api/audit-hardening-tuning' && (req.method === 'GET' || req.method === 'POST')) return handleAuditHardeningTuning(req, res, parsedUrl);
@@ -151,6 +156,7 @@ function handleRequest(req, res) {
     if (pathname === '/api/stream-tuning' && req.method === 'GET') return handleStreamTuning(req, res, parsedUrl);
     if (pathname === '/api/stream-update-domain' && req.method === 'GET') return handleStreamUpdateDomain(req, res, parsedUrl);
     if (pathname === '/api/stream-factory-reset' && req.method === 'GET') return handleStreamFactoryReset(req, res, parsedUrl);
+    if (pathname === '/api/stream-ota-release' && req.method === 'GET') return handleStreamOtaRelease(req, res, parsedUrl);
 
     if ((pathname === '/api/quick-update/cancel' || pathname === '/api/factory-reset/cancel') && req.method === 'POST') {
         const presetId = parsedUrl.searchParams.get('id') || parsedUrl.searchParams.get('key');
