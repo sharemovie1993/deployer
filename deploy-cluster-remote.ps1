@@ -352,6 +352,76 @@ echo "✅ Shared State Node ($DbNode) siap melayani koneksi internal cluster dar
 
     $WorkerNodesToProvision = ($ApiNodes + @($WaNode)) | Select-Object -Unique
 
+    # ── FASE 2.5: SAFE STAGING BUILD GATE (ISOLATED PRE-FLIGHT CHECK) ─────────
+    # Memastikan kode di origin/main benar-benar bisa di-build & lulus node --check
+    # di folder terisolasi (-staging) SEBELUM menyentuh 1 byte pun di produksi!
+    Show-Header "FASE 2.5: SAFE STAGING BUILD GATE ($DbNode — ${AppDir}-staging)"
+    $StagingGateScript = @"
+set -e
+export NODE_OPTIONS="--max-old-space-size=4096"
+STAGING_DIR="${AppDir}-staging"
+
+if [ ! -d "$AppDir/.git" ]; then
+    echo "ℹ️ Fresh install terdeteksi (belum ada repo produksi di $AppDir), melewati staging gate."
+    exit 0
+fi
+
+GIT_URL_LOCAL=`$(git -C "$AppDir" config --get remote.origin.url 2>/dev/null || echo "$GitRepoUrl")
+if [ -z "`$GIT_URL_LOCAL" ]; then
+    echo "⚠️ URL Git tidak terdeteksi, melewati staging gate."
+    exit 0
+fi
+
+if [ ! -d "`$STAGING_DIR/.git" ]; then
+    echo "📦 Menyiapkan direktori staging terisolasi di `$STAGING_DIR..."
+    echo '$SudoPass' | sudo -S mkdir -p "`$STAGING_DIR"
+    echo '$SudoPass' | sudo -S chown -R ${TargetUser}:${TargetUser} "`$STAGING_DIR"
+    git clone "`$GIT_URL_LOCAL" "`$STAGING_DIR"
+fi
+
+cd "`$STAGING_DIR"
+git fetch origin main
+git reset --hard origin/main
+STAGING_COMMIT=`$(git rev-parse --short HEAD)
+echo "🔍 Staging Gate menguji commit: `$STAGING_COMMIT"
+
+# Salin .env produksi agar prisma generate & build berjalan dengan konteks nyata
+mkdir -p absenta_backend absenta_frontend
+cp -f "$AppDir/absenta_backend/.env" absenta_backend/.env 2>/dev/null || true
+cp -f "$AppDir/absenta_frontend/.env" absenta_frontend/.env 2>/dev/null || true
+
+cd "`$STAGING_DIR/absenta_backend"
+if [ ! -d "node_modules" ] && [ -d "$AppDir/absenta_backend/node_modules" ]; then
+    echo "⚡ Menautkan node_modules dari cache produksi untuk speed staging..."
+    cp -al "$AppDir/absenta_backend/node_modules" node_modules 2>/dev/null || npm install --ignore-scripts --no-audit
+    rm -rf node_modules/.prisma 2>/dev/null || true
+elif [ ! -d "node_modules" ]; then
+    npm install --ignore-scripts --no-audit
+fi
+
+npx prisma generate
+npm run build
+
+echo "🔎 Memverifikasi sintaks seluruh hasil build JS (node --check)..."
+BAD_COUNT=0
+while IFS= read -r -d '' jsfile; do
+    if ! node --check "`$jsfile" 2>/tmp/staging_chk.err; then
+        echo "❌ SYNTAX ERROR di `$jsfile:"
+        cat /tmp/staging_chk.err
+        BAD_COUNT=`$((BAD_COUNT + 1))
+    fi
+done < <(find dist -name '*.js' -print0)
+
+if [ "`$BAD_COUNT" -gt 0 ]; then
+    echo "❌ STAGING GATE GAGAL: Ditemukan `$BAD_COUNT file JS tidak valid! Produksi TIDAK disentuh."
+    exit 1
+fi
+
+echo "✅ STAGING GATE LULUS 100% (Commit `$STAGING_COMMIT aman untuk rolling deploy ke produksi)!"
+"@
+    Invoke-RemoteBash -TargetIP $DbNode -ScriptContent $StagingGateScript
+    Show-Log "✅ Staging Gate di $DbNode LULUS! Lanjut Rolling Deploy ke node produksi..." "Green"
+
     foreach ($WorkerIP in $WorkerNodesToProvision) {
         $IsPrimaryNode = ($WorkerIP -eq $DbNode)
         $IsApiMember = ($ApiNodes -contains $WorkerIP)
@@ -467,6 +537,16 @@ if [ ! -d "$AppDir/.git" ]; then
 fi
 
 cd "$AppDir"
+PREV_COMMIT=`$(git rev-parse HEAD 2>/dev/null || echo "")
+if [ -d "absenta_backend/dist" ]; then
+    rm -rf absenta_backend/dist.bak 2>/dev/null || true
+    cp -a absenta_backend/dist absenta_backend/dist.bak 2>/dev/null || true
+fi
+if [ "$ClusterRole" = "primary" ] && [ -d "absenta_frontend/dist" ]; then
+    rm -rf absenta_frontend/dist.bak 2>/dev/null || true
+    cp -a absenta_frontend/dist absenta_frontend/dist.bak 2>/dev/null || true
+fi
+
 git fetch origin main
 git reset --hard origin/main
 
@@ -578,6 +658,26 @@ fi
 npx prisma generate
 npm run build
 
+echo "🔎 Memverifikasi sintaks dist sebelum PM2 reload [$WorkerIP]..."
+NODE_CHK_FAIL=0
+while IFS= read -r -d '' jsfile; do
+    if ! node --check "`$jsfile" 2>/tmp/node_chk.err; then
+        echo "❌ SYNTAX ERROR di `$jsfile:"
+        cat /tmp/node_chk.err
+        NODE_CHK_FAIL=1
+    fi
+done < <(find dist -name '*.js' -print0)
+
+if [ "`$NODE_CHK_FAIL" -eq 1 ]; then
+    echo "❌ Build tidak valid di $WorkerIP! Melakukan auto-rollback sebelum reload PM2..."
+    cd "$AppDir"
+    [ -n "`$PREV_COMMIT" ] && git reset --hard "`$PREV_COMMIT" 2>/dev/null || true
+    if [ -d "absenta_backend/dist.bak" ]; then
+        rm -rf absenta_backend/dist && mv absenta_backend/dist.bak absenta_backend/dist
+    fi
+    exit 1
+fi
+
 if [ "$ClusterRole" = "primary" ]; then
     echo "Mem-build Frontend Web di Primary Node ($WorkerIP)..."
     cd "$AppDir/absenta_frontend"
@@ -598,6 +698,39 @@ else
     echo '$SudoPass' | sudo -S env PATH=`${PATH}:/usr/bin /usr/lib/node_modules/pm2/bin/pm2 startup systemd -u ${TargetUser} --hp /home/${TargetUser} 2>/dev/null || \
     echo '$SudoPass' | sudo -S env PATH=`${PATH}:/usr/local/bin pm2 startup systemd -u ${TargetUser} --hp /home/${TargetUser} 2>/dev/null || true
 fi
+
+if [ "$ClusterRole" != "wa-only" ]; then
+    echo "🩺 Rolling Health Gate: Memverifikasi API $WorkerIP merespons OK sebelum lanjut ke node berikutnya..."
+    HEALTH_OK=0
+    for attempt in `$(seq 1 15); do
+        HTTP_CODE=`$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 2 "http://127.0.0.1:${BackendPort}/api/cluster/health" 2>/dev/null || echo "000")
+        if [ "`$HTTP_CODE" = "200" ]; then
+            HEALTH_OK=1
+            break
+        fi
+        sleep 2
+    done
+
+    if [ "`$HEALTH_OK" -ne 1 ]; then
+        echo "❌ ROLLING HEALTH GATE GAGAL di $WorkerIP (HTTP `$HTTP_CODE)! Memicu AUTO-ROLLBACK ke commit sebelumnya..."
+        cd "$AppDir"
+        if [ -n "`$PREV_COMMIT" ]; then
+            git reset --hard "`$PREV_COMMIT" 2>/dev/null || true
+        fi
+        if [ -d "absenta_backend/dist.bak" ]; then
+            rm -rf absenta_backend/dist && mv absenta_backend/dist.bak absenta_backend/dist
+        fi
+        if [ -d "absenta_frontend/dist.bak" ]; then
+            rm -rf absenta_frontend/dist && mv absenta_frontend/dist.bak absenta_frontend/dist
+        fi
+        pm2 startOrReload ecosystem.config.js --update-env 2>/dev/null || true
+        echo "🔄 Auto-Rollback selesai di $WorkerIP. Deploy cluster dihentikan agar node lain tetap aman!"
+        exit 1
+    fi
+    echo "✅ Rolling Health Gate $WorkerIP OK (HTTP 200)!"
+fi
+
+rm -rf "$AppDir/absenta_backend/dist.bak" "$AppDir/absenta_frontend/dist.bak" 2>/dev/null || true
 pm2 save
 echo "✅ Node $WorkerIP ($ResolvedNodeName | Role: $ClusterRole) siap dan aktif!"
 "@

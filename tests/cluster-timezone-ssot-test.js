@@ -74,8 +74,12 @@ async function runTests() {
         clusterPs1.includes('ENV_TZ=') &&
         clusterPs1.includes('$ClusterTimezone') &&
         clusterPs1.includes('Dedicated LB') &&
-        clusterPs1.includes('$MaxSkewMs'),
-        '5. deploy-cluster-remote.ps1 uses Primary .env SSOT TZ, syncs dedicated LB, and audits MaxSkewMs'
+        clusterPs1.includes('$MaxSkewMs') &&
+        clusterPs1.includes('SAFE STAGING BUILD GATE') &&
+        clusterPs1.includes('node --check') &&
+        clusterPs1.includes('ROLLING HEALTH GATE') &&
+        clusterPs1.includes('AUTO-ROLLBACK'),
+        '5. deploy-cluster-remote.ps1 uses Primary .env SSOT TZ, syncs dedicated LB, audits MaxSkewMs, and enforces Staging + Rolling Health Rollback Gate'
     );
 
     try {
