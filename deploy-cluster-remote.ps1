@@ -939,10 +939,11 @@ foreach ($ApiIP in $ApiNodes) {
     Show-Log " • Node [$ApiIP] -> $HealthJson" "Green"
 }
 
+$ClockProbeB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes('TZ_VAL=$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || echo UTC); NTP_VAL=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo unknown); EP_VAL=$(date +%s%3N 2>/dev/null || echo 0); printf "%s|%s|%s\n" "$TZ_VAL" "$NTP_VAL" "$EP_VAL"'))
 $ClockSamples = @()
 foreach ($NodeIP in $AllNodes) {
     $t0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    $ClockRaw = (& ssh -n -i "$KeyPath" -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=6 "${TargetUser}@${NodeIP}" "echo `"`$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || echo UTC)|`$(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo unknown)|`$(date +%s%3N 2>/dev/null || echo 0)`"")
+    $ClockRaw = (& ssh -n -i "$KeyPath" -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=6 "${TargetUser}@${NodeIP}" "echo '$ClockProbeB64' | base64 -d | bash" 2>$null)
     $t1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $parts = ($ClockRaw -split '\|')
     $nodeTz = if ($parts.Count -ge 1 -and $parts[0]) { $parts[0].Trim() } else { "unknown" }
