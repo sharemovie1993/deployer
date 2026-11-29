@@ -427,56 +427,146 @@ function runClusterDeployment(switchOnly = false) {
     if (switchBtn) switchBtn.disabled = true;
 
     resetClusterPhaseTracker(switchOnly);
-    let currentPhase = 1;
+    let currentPhase = '1';
+    let currentNodeIp = '';
+
+    const PHASE_META = {
+        '1':   { label: 'FASE 1',   color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.14)', border: 'rgba(56, 189, 248, 0.45)', progress: 15, desc: 'Fase 1/5: Memeriksa SSH & Dynamic Probe Konfigurasi Primary Node...' },
+        '2':   { label: 'FASE 2',   color: '#a78bfa', bg: 'rgba(167, 139, 250, 0.14)', border: 'rgba(167, 139, 250, 0.45)', progress: 30, desc: 'Fase 2/5: Membuka Akses Jaringan LAN PostgreSQL, Redis, MinIO & UFW...' },
+        '2.5': { label: 'STAGING',  color: '#fbbf24', bg: 'rgba(251, 191, 36, 0.15)', border: 'rgba(251, 191, 36, 0.5)',  progress: 48, desc: 'Fase 2.5 (Staging Gate): Build & Verifikasi Kode Terisolasi Sebelum Produksi...' },
+        '3':   { label: 'FASE 3',   color: '#2dd4bf', bg: 'rgba(45, 212, 191, 0.14)', border: 'rgba(45, 212, 191, 0.45)', progress: 68, desc: 'Fase 3/5: Auto-Bootstrap OS, Kernel Tuning, Sync .env & Rolling Deploy...' },
+        '4':   { label: 'FASE 4',   color: '#f472b6', bg: 'rgba(244, 114, 182, 0.14)', border: 'rgba(244, 114, 182, 0.45)', progress: 85, desc: 'Fase 4/5: Merakit & Memvalidasi Dynamic Caddy Load Balancer...' },
+        '5':   { label: 'FASE 5',   color: '#4ade80', bg: 'rgba(74, 222, 128, 0.14)', border: 'rgba(74, 222, 128, 0.45)', progress: 95, desc: 'Fase 5/5: Memverifikasi Endpoint /api/cluster/health Seluruh Node...' },
+    };
+
+    const NODE_PALETTE = [
+        { color: '#22d3ee', bg: 'rgba(34, 211, 238, 0.14)', border: 'rgba(34, 211, 238, 0.4)' },
+        { color: '#c084fc', bg: 'rgba(192, 132, 252, 0.14)', border: 'rgba(192, 132, 252, 0.4)' },
+        { color: '#fb923c', bg: 'rgba(251, 146, 60, 0.14)',  border: 'rgba(251, 146, 60, 0.4)' },
+        { color: '#34d399', bg: 'rgba(52, 211, 153, 0.14)',  border: 'rgba(52, 211, 153, 0.4)' },
+        { color: '#f472b6', bg: 'rgba(244, 114, 182, 0.14)', border: 'rgba(244, 114, 182, 0.4)' },
+        { color: '#facc15', bg: 'rgba(250, 204, 21, 0.14)',  border: 'rgba(250, 204, 21, 0.4)' },
+    ];
+    const nodeColorMap = new Map();
+    const knownIps = Array.from(new Set([...nodes, dbNode, loadBalancerNode, waNode].filter(Boolean)));
+    knownIps.forEach((ip, idx) => nodeColorMap.set(ip, NODE_PALETTE[idx % NODE_PALETTE.length]));
+
+    function getNodeStyle(ip) {
+        if (!ip) return null;
+        if (!nodeColorMap.has(ip)) {
+            nodeColorMap.set(ip, NODE_PALETTE[nodeColorMap.size % NODE_PALETTE.length]);
+        }
+        return nodeColorMap.get(ip);
+    }
 
     function appendLog(line) {
         const div = document.createElement('div');
         div.className = 'term-line';
+        div.style.display = 'flex';
+        div.style.alignItems = 'flex-start';
+        div.style.gap = '6px';
+        div.style.padding = '2px 6px';
+        div.style.marginBottom = '1px';
+        div.style.borderRadius = '4px';
 
-        if (line.includes('FASE 1:')) {
-            currentPhase = 1;
+        let isPhaseHeader = false;
+        if (line.includes('FASE 2.5:')) {
+            markClusterPhaseState(1, 'done');
+            markClusterPhaseState(2, 'done');
+            currentPhase = '2.5';
+            isPhaseHeader = true;
+            setClusterProgressBar(PHASE_META['2.5'].progress, PHASE_META['2.5'].desc);
+        } else if (line.includes('FASE 1:')) {
+            currentPhase = '1';
+            isPhaseHeader = true;
             markClusterPhaseState(1, 'active');
-            setClusterProgressBar(18, 'Fase 1/5: Memeriksa SSH & Dynamic Probe Konfigurasi Primary Node...');
+            setClusterProgressBar(PHASE_META['1'].progress, PHASE_META['1'].desc);
         } else if (line.includes('FASE 2:')) {
             markClusterPhaseState(1, 'done');
-            currentPhase = 2;
+            currentPhase = '2';
+            isPhaseHeader = true;
             markClusterPhaseState(2, 'active');
-            setClusterProgressBar(36, 'Fase 2/5: Membuka Akses Jaringan LAN PostgreSQL, Redis, MinIO & UFW...');
+            setClusterProgressBar(PHASE_META['2'].progress, PHASE_META['2'].desc);
         } else if (line.includes('FASE 3:')) {
             markClusterPhaseState(1, 'done');
             markClusterPhaseState(2, 'done');
-            currentPhase = 3;
+            currentPhase = '3';
+            isPhaseHeader = true;
             markClusterPhaseState(3, 'active');
-            setClusterProgressBar(62, 'Fase 3/5: Auto-Bootstrap OS, Kernel Tuning, Sync Zero-Touch .env & Build...');
+            setClusterProgressBar(PHASE_META['3'].progress, PHASE_META['3'].desc);
         } else if (line.includes('FASE 4:')) {
             markClusterPhaseState(1, 'done');
             if (!switchOnly) {
                 markClusterPhaseState(2, 'done');
                 markClusterPhaseState(3, 'done');
             }
-            currentPhase = 4;
+            currentPhase = '4';
+            isPhaseHeader = true;
             markClusterPhaseState(4, 'active');
-            setClusterProgressBar(84, 'Fase 4/5: Merakit & Memvalidasi Dynamic Caddy Load Balancer...');
+            setClusterProgressBar(PHASE_META['4'].progress, PHASE_META['4'].desc);
         } else if (line.includes('FASE 5:')) {
             markClusterPhaseState(4, 'done');
-            currentPhase = 5;
+            currentPhase = '5';
+            isPhaseHeader = true;
             markClusterPhaseState(5, 'active');
-            setClusterProgressBar(94, 'Fase 5/5: Memverifikasi Endpoint /api/cluster/health Seluruh Node...');
+            setClusterProgressBar(PHASE_META['5'].progress, PHASE_META['5'].desc);
         }
 
-        if (line.includes('FASE 1') || line.includes('FASE 2') || line.includes('FASE 3') || line.includes('FASE 4') || line.includes('FASE 5')) {
-            div.style.color = '#38bdf8';
-            div.style.fontWeight = 'bold';
-        } else if (line.includes('✅')) {
-            div.style.color = '#4ade80';
-        } else if (line.includes('❌') || line.includes('[ERROR]') || line.includes('FAILED')) {
-            div.style.color = '#f87171';
-        } else if (line.includes('===') || line.includes('SUKSES')) {
-            div.style.color = '#facc15';
-            div.style.fontWeight = 'bold';
+        // Deteksi IP node aktif dari baris log (mis. 10.10.10.116..119)
+        const ipMatch = line.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
+        if (ipMatch) {
+            currentNodeIp = ipMatch[0];
         }
 
-        div.textContent = line;
+        const pMeta = PHASE_META[currentPhase] || PHASE_META['1'];
+        div.style.borderLeft = `3px solid ${pMeta.color}`;
+        if (isPhaseHeader) {
+            div.style.background = pMeta.bg;
+            div.style.marginTop = '6px';
+            div.style.paddingTop = '4px';
+            div.style.paddingBottom = '4px';
+        }
+
+        // Badge Fase
+        const phaseBadge = document.createElement('span');
+        phaseBadge.textContent = pMeta.label;
+        phaseBadge.style.cssText = `flex-shrink:0;font-size:10px;font-weight:800;padding:1px 5px;border-radius:4px;background:${pMeta.bg};color:${pMeta.color};border:1px solid ${pMeta.border};letter-spacing:0.3px;margin-top:1px;`;
+        div.appendChild(phaseBadge);
+
+        // Badge Node IP jika terdeteksi
+        const nodeStyle = getNodeStyle(currentNodeIp);
+        if (nodeStyle) {
+            const shortIp = currentNodeIp.split('.').slice(-2).join('.');
+            const nodeBadge = document.createElement('span');
+            nodeBadge.textContent = `NODE .${shortIp.split('.')[1]}`;
+            nodeBadge.title = currentNodeIp;
+            nodeBadge.style.cssText = `flex-shrink:0;font-size:10px;font-weight:700;padding:1px 5px;border-radius:4px;background:${nodeStyle.bg};color:${nodeStyle.color};border:1px solid ${nodeStyle.border};margin-top:1px;`;
+            div.appendChild(nodeBadge);
+        }
+
+        // Teks Log
+        const msgSpan = document.createElement('span');
+        msgSpan.style.cssText = 'flex:1;min-width:0;word-break:break-word;white-space:pre-wrap;';
+        if (isPhaseHeader) {
+            msgSpan.style.color = pMeta.color;
+            msgSpan.style.fontWeight = '700';
+        } else if (line.includes('❌') || line.includes('[ERROR]') || line.includes('FAILED') || line.includes('gagal')) {
+            msgSpan.style.color = '#f87171';
+            msgSpan.style.fontWeight = '600';
+        } else if (line.includes('⚠️') || line.includes('[WARN]')) {
+            msgSpan.style.color = '#fbbf24';
+        } else if (line.includes('✅') || line.includes('SUKSES')) {
+            msgSpan.style.color = '#4ade80';
+            msgSpan.style.fontWeight = '600';
+        } else if (line.includes('===')) {
+            msgSpan.style.color = '#facc15';
+            msgSpan.style.fontWeight = '700';
+        } else {
+            msgSpan.style.color = '#e2e8f0';
+        }
+        msgSpan.textContent = line;
+        div.appendChild(msgSpan);
+
         termOutput.appendChild(div);
         termOutput.scrollTop = termOutput.scrollHeight;
     }
