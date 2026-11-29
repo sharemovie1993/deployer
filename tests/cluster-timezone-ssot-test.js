@@ -76,6 +76,8 @@ async function runTests() {
         clusterPs1.includes('Dedicated LB') &&
         clusterPs1.includes('$MaxSkewMs') &&
         clusterPs1.includes('SAFE STAGING BUILD GATE') &&
+        clusterPs1.includes('SAFE PRISMA SCHEMA SYNC') &&
+        clusterPs1.includes('prisma db push --skip-generate') &&
         clusterPs1.includes('node --check') &&
         clusterPs1.includes('ROLLING HEALTH GATE') &&
         clusterPs1.includes('AUTO-ROLLBACK'),

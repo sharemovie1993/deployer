@@ -450,6 +450,40 @@ echo "✅ STAGING GATE LULUS 100% (Commit `$STAGING_COMMIT aman untuk rolling de
     Invoke-RemoteBash -TargetIP $DbNode -ScriptContent $StagingGateScript
     Show-Log "✅ Staging Gate di $DbNode LULUS! Lanjut Rolling Deploy ke node produksi..." "Green"
 
+    # ── FASE 2.6: SAFE SINGLE-SHOT PRISMA SCHEMA SYNC DI PRIMARY ($DbNode) ──
+    # Hanya berjalan 1x di Primary State Node jika schema.prisma berubah, TANPA --accept-data-loss
+    Show-Header "FASE 2.6: SAFE PRISMA SCHEMA SYNC ($DbNode — Single-Shot)"
+    $SchemaSyncScript = @"
+set -e
+STAGING_DIR="${AppDir}-staging"
+if [ ! -d "$AppDir/absenta_backend" ] || [ ! -d "`$STAGING_DIR/.git" ]; then
+    echo "ℹ️ Direktori produksi/staging belum lengkap, melewati sinkronisasi skema."
+    exit 0
+fi
+
+PROD_COMMIT=`$(git -C "$AppDir" rev-parse HEAD 2>/dev/null || echo "")
+STAGING_COMMIT=`$(git -C "`$STAGING_DIR" rev-parse HEAD 2>/dev/null || echo "")
+
+SCHEMA_CHANGED=0
+if [ -n "`$PROD_COMMIT" ] && [ -n "`$STAGING_COMMIT" ] && [ "`$PROD_COMMIT" != "`$STAGING_COMMIT" ]; then
+    if git -C "`$STAGING_DIR" diff --name-only "`$PROD_COMMIT" "`$STAGING_COMMIT" 2>/dev/null | grep -q '^absenta_backend/prisma/schema\.prisma$'; then
+        SCHEMA_CHANGED=1
+    fi
+fi
+
+if [ "`$SCHEMA_CHANGED" -eq 0 ]; then
+    echo "⏩ schema.prisma tidak berubah — melewati sinkronisasi skema DB."
+    exit 0
+fi
+
+echo "🗄️ Perubahan schema.prisma terdeteksi! Menjalankan 1x safe 'prisma db push --skip-generate' di Primary ($DbNode)..."
+cp -f "$AppDir/absenta_backend/.env" "`$STAGING_DIR/absenta_backend/.env" 2>/dev/null || true
+cd "`$STAGING_DIR/absenta_backend"
+npx prisma db push --skip-generate
+echo "✅ Sinkronisasi skema PostgreSQL produksi selesai dengan aman (tanpa data loss)!"
+"@
+    Invoke-RemoteBash -TargetIP $DbNode -ScriptContent $SchemaSyncScript
+
     $LocalBackendDistTar = Join-Path $env:TEMP "absenta_staging_backend_dist.tar.gz"
     Remove-Item $LocalBackendDistTar -Force -ErrorAction SilentlyContinue
     if ($WorkerNodesToProvision.Count -gt 1) {
