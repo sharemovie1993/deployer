@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Absenta Deployer & Maintenance Wizard</title>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/css/style.css">
+    <link rel="stylesheet" href="/css/style.css?v=20261127_v6">
 </head>
 <body>
 
@@ -76,18 +76,15 @@
 
             <!-- STEP 1: PILIH LOKASI SERVER -->
             <div class="step-panel active" id="panel-1">
-                <h2>Pilih Target Server Pemasangan</h2>
-                <p class="subtitle">Di mana aplikasi Absenta akan dipasang?</p>
+                <h2>Target Server Pemasangan (Linux Environment)</h2>
+                <p class="subtitle">Platform Absenta dideploy secara eksklusif pada lingkungan Server Linux (Ubuntu/Debian) via SSH.</p>
 
-                <div class="card-grid">
-                    <div class="selection-card selected" id="card-os-linux" onclick="selectTargetOS('linux')">
-                        <div class="card-title">🌐 Linux Remote VPS (Rekomendasi)</div>
-                        <div class="card-desc">Pasang ke server Linux remote (Ubuntu/Debian) menggunakan koneksi SSH. Cocok untuk cloud VPS.</div>
+                <div class="selection-card selected" id="card-os-linux" style="margin-bottom: 18px; cursor: default;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                        <div class="card-title" style="margin: 0;">🐧 Linux Server / VPS (Ubuntu / Debian via SSH)</div>
+                        <span class="badge badge-success" style="font-size: 11px;">LINUX-ONLY POLICY</span>
                     </div>
-                    <div class="selection-card" id="card-os-windows" onclick="selectTargetOS('windows')">
-                        <div class="card-title">💻 Server Windows Lokal (On-Premise)</div>
-                        <div class="card-desc">Pasang langsung di komputer Windows ini (Localhost / Server Lokal Sekolah).</div>
-                    </div>
+                    <div class="card-desc" style="margin-top: 6px;">Mendukung VM Proxmox / Bare-Metal Server Sekolah maupun Cloud VPS dengan performa tinggi, Kernel Sysctl Tuning, dan Multi-Node Cluster Readiness.</div>
                 </div>
 
                 <!-- Detail VPS Linux (Dynamic) -->
@@ -130,22 +127,15 @@
 
             <!-- STEP 2: MODE AKSES & JARINGAN -->
             <div class="step-panel" id="panel-2">
-                <h2>Mode Akses & Sertifikat SSL</h2>
-                <p class="subtitle">Tentukan bagaimana pengguna akan mengakses portal sekolah ini.</p>
+                <h2>Konfigurasi Domain &amp; Port Layanan</h2>
+                <p class="subtitle">Standar arsitektur terpadu untuk seluruh deployment Absenta (Lokal, Hybrid Split-DNS, maupun Cloud VPS).</p>
 
-                <div class="card-grid" style="grid-template-columns: repeat(3, 1fr); margin-bottom: 20px;">
-                    <div class="selection-card selected" id="card-mode-saas-public" onclick="selectScenario('saas-public')">
-                        <div class="card-title">🌐 saas-public</div>
-                        <div class="card-desc"><strong>Penyedia SaaS (Cloud VPS)</strong>. Server disewa di cloud dengan IP Publik langsung. Multi-Tenant melayani banyak sekolah.</div>
+                <div class="selection-card selected" id="card-mode-saas-local" style="margin-bottom: 20px; cursor: default;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                        <div class="card-title" style="margin: 0;">🏛️ Unified Hybrid Multi-Tenant Platform (<code>saas-local</code>)</div>
+                        <span class="badge badge-success" style="font-size: 11px;">STANDAR PATEN AKTIF</span>
                     </div>
-                    <div class="selection-card" id="card-mode-saas-local" onclick="selectScenario('saas-local')">
-                        <div class="card-title">🏠 saas-local</div>
-                        <div class="card-desc"><strong>Penyedia SaaS (Home-Lab)</strong>. Server di rumah/kantor sendiri (Broadband non-IP publik). Multi-Tenant online via EasyTunnel.</div>
-                    </div>
-                    <div class="selection-card" id="card-mode-onpremise" onclick="selectScenario('onpremise')">
-                        <div class="card-title">🏫 onpremise</div>
-                        <div class="card-desc"><strong>Milik Sekolah (Single-Tenant)</strong>. Server dedicated di gedung 1 sekolah. Akses cepat LAN Port 80 + Online via EasyTunnel.</div>
-                    </div>
+                    <div class="card-desc" style="margin-top: 6px;">Mendukung akses cepat LAN Lokal (Split-DNS), Multi-Tenant, maupun akses publik internet via EasyTunnel WireGuard + Wildcard SSL Sync otomatis dari Server Lisensi.</div>
                 </div>
 
                 <div class="form-group">
@@ -778,7 +768,7 @@
         <div class="wizard-header">
             <div class="logo-section">
                 <h1>🌐 MULTI-NODE CLUSTER ORCHESTRATOR</h1>
-                <p>Deployment Horizontal Scaling untuk N-Jumlah VM/Server Absenta</p>
+                <p>Asisten Pintar Horizontal Scaling &amp; Saklar Load Balancer Zero-Downtime</p>
             </div>
             <div id="cluster-status-badge" class="badge badge-info">
                 Standby / Ready
@@ -786,73 +776,273 @@
         </div>
 
         <div class="wizard-body space-y-6">
-            <div class="panel-section">
-                <h2>Konfigurasi Target Cluster Nodes</h2>
-                <p class="subtitle">Tentukan daftar IP VM untuk setiap peran (*Role*) dalam cluster.</p>
-
-                <div class="form-group" style="margin-top: 15px;">
-                    <label for="cluster-api-nodes">Daftar IP API Worker Nodes (Pisahkan dengan Koma untuk N-Jumlah VM)</label>
-                    <input type="text" id="cluster-api-nodes" value="10.10.10.99, 10.10.10.100" placeholder="10.10.10.99, 10.10.10.100, 10.10.10.101">
-                    <small style="color: var(--text-muted); display: block; margin-top: 4px;">Contoh: 10.10.10.99, 10.10.10.100 (Bisa memasukkan N IP VM tanpa batas)</small>
-                </div>
-
-                <div class="form-row" style="margin-top: 15px;">
-                    <div class="form-group">
-                        <label for="cluster-wa-node">IP Singleton WA Daemon Node</label>
-                        <input type="text" id="cluster-wa-node" value="10.10.10.99" placeholder="10.10.10.99">
+            <!-- 1. ASISTEN KONFIGURASI PINTAR & PEMILIH PRESET UTAMA -->
+            <div class="panel-section" style="background: rgba(15,23,42,0.55); border: 1px solid var(--glass-border); border-radius: 18px; padding: 20px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; padding-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,0.07);">
+                    <div>
+                        <h2 style="margin-bottom: 4px;">🤖 Asisten Konfigurasi Cluster &amp; Guardrail</h2>
+                        <p class="subtitle" style="margin-bottom: 0;">Asisten otomatis mengunci peran Primary State &amp; Edge di Server 1 agar Anda tidak salah konfigurasi.</p>
                     </div>
-                    <div class="form-group">
-                        <label for="cluster-lb-node">IP Edge Router / Load Balancer Node</label>
-                        <input type="text" id="cluster-lb-node" value="10.10.10.99" placeholder="10.10.10.99">
-                    </div>
-                    <div class="form-group">
-                        <label for="cluster-db-node">IP DB / Redis Server Node</label>
-                        <input type="text" id="cluster-db-node" value="10.10.10.99" placeholder="10.10.10.99">
-                    </div>
-                </div>
-
-                <div class="form-row" style="margin-top: 15px;">
-                    <div class="form-group">
-                        <label for="cluster-vps-user">User SSH</label>
-                        <input type="text" id="cluster-vps-user" value="asepsuryadi">
-                    </div>
-                    <div class="form-group">
-                        <label for="cluster-key-choice">Pilih SSH Key (.pem)</label>
-                        <select id="cluster-key-choice" onchange="toggleClusterCustomKey()">
-                            <option value="nginxonly.pem">🔑 Default (nginxonly.pem)</option>
-                            <option value="ls-key.pem">🔑 Licensing Key (ls-key.pem)</option>
-                            <option value="custom">📁 Path Kustom / Input Manual...</option>
+                    <div style="min-width: 280px;">
+                        <label for="cluster-preset-select" style="font-size: 11.5px; color: #a78bfa; font-weight: 700; display: block; margin-bottom: 4px;">👑 Pilih Server Utama (Primary Edge &amp; State):</label>
+                        <select id="cluster-preset-select" onchange="onClusterPresetChange()" style="width: 100%; padding: 9px 12px; border-radius: 10px; background: rgba(0,0,0,0.45); border: 1px solid rgba(139,92,246,0.45); color: #fff; font-size: 13px; font-weight: 600;">
+                            <option value="">⏳ Memuat daftar preset...</option>
                         </select>
                     </div>
-                    <div class="form-group">
-                        <label for="cluster-sudo-pass">Password Sudo VPS</label>
-                        <input type="password" id="cluster-sudo-pass" value="1">
+                </div>
+
+                <!-- QUICK ADD SECONDARY WORKER BUILDER -->
+                <div style="margin-top: 16px; background: rgba(30,41,59,0.5); border: 1px solid rgba(56,189,248,0.25); border-radius: 14px; padding: 14px 16px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
+                        <div>
+                            <div style="font-size: 13.5px; font-weight: 700; color: #38bdf8;">⚡ Tambah / Kelola Server Worker Tambahan (Scale-Out Nodes)</div>
+                            <div style="font-size: 11.5px; color: var(--text-muted);">Server tambahan otomatis diatur sebagai <code>CLUSTER_NODE_ROLE=secondary</code> (100% RAM &amp; CPU untuk <code>absenta-api</code>).</div>
+                        </div>
+                        <button type="button" class="btn btn-secondary" onclick="promptSetupSshFromClusterUI()" style="padding: 6px 12px; font-size: 11.5px; border-color: rgba(251,191,36,0.45); color: #fbbf24;">
+                            🔑 Daftarkan SSH Key ke VM Baru
+                        </button>
+                    </div>
+
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+                        <input type="text" id="cluster-add-worker-ip" placeholder="Ketik IP VM Linux Baru (contoh: 10.10.10.20)" style="flex: 1; min-width: 220px; padding: 9px 14px; font-size: 13px;" onkeydown="if(event.key==='Enter'){event.preventDefault();addSecondaryWorkerIpUI();}">
+                        <button type="button" class="btn btn-secondary" onclick="addSecondaryWorkerIpUI()" style="padding: 9px 16px; font-size: 12.5px; border-color: rgba(56,189,248,0.5); color: #38bdf8;">
+                            ➕ Tambahkan ke Daftar Cluster
+                        </button>
+                        <button type="button" class="btn btn-secondary" onclick="resetToSinglePrimaryNodeUI()" style="padding: 9px 14px; font-size: 12px; border-color: rgba(248,113,113,0.35); color: #fca5a5;" title="Kembalikan hanya ke Server Utama (Single-Node)">
+                            🔄 Reset ke Single-Node
+                        </button>
+                    </div>
+
+                    <!-- VISUAL NODE CHIPS PREVIEW -->
+                    <div id="cluster-visual-chips" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;"></div>
+                </div>
+
+                <!-- INPUT DAFTAR IP API WORKER NODES -->
+                <div class="form-group" style="margin-top: 14px; margin-bottom: 10px;">
+                    <label for="cluster-api-nodes">Daftar Aktif IP API Worker Nodes (Otomatis Tersinkron dengan Chip di Atas)</label>
+                    <input type="text" id="cluster-api-nodes" value="" placeholder="Otomatis dari Preset Utama, misal: 10.10.10.116, 10.10.10.20" oninput="onClusterApiNodesInput()">
+                </div>
+
+                <!-- KOTAK SARAN ASISTEN PINTAR (REALTIME GUARDRAIL & REKOMENDASI TOMBOL) -->
+                <div id="cluster-assistant-box" style="margin-top: 12px; padding: 12px 16px; border-radius: 12px; background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.35); font-size: 12.5px; line-height: 1.55; color: #d1fae5;">
+                    🤖 Memuat analisis asisten konfigurasi cluster...
+                </div>
+
+                <!-- PENGATURAN PERAN NODE INTI (DIKUNCI OTOMATIS OLEH ASISTEN AGAR TIDAK SALAH PILIH) -->
+                <div style="margin-top: 14px; padding-top: 12px; border-top: 1px dashed rgba(255,255,255,0.1);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                        <span style="font-size: 12px; color: var(--text-muted);">🔒 <strong>Proteksi Asisten Aktif:</strong> Node State (DB/Redis/MinIO), Load Balancer (Caddy/EasyTunnel), &amp; WA Daemon dikunci ke Server Utama.</span>
+                        <button type="button" id="btn-toggle-cluster-advanced" onclick="toggleClusterAdvancedRoles()" style="background: transparent; border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; border-radius: 8px; padding: 4px 10px; font-size: 11px; cursor: pointer;">
+                            ⚙️ Tampilkan Parameter Lanjutan / SSH
+                        </button>
+                    </div>
+
+                    <div id="cluster-advanced-roles-box" style="display: none; margin-top: 14px;">
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="cluster-wa-node">IP Singleton WA Daemon Node</label>
+                                <input type="text" id="cluster-wa-node" value="" oninput="renderClusterAssistantUI()">
+                            </div>
+                            <div class="form-group">
+                                <label for="cluster-lb-node">IP Edge Router / Load Balancer Node</label>
+                                <input type="text" id="cluster-lb-node" value="" oninput="renderClusterAssistantUI()">
+                            </div>
+                            <div class="form-group">
+                                <label for="cluster-db-node">IP Primary State Node (DB / Redis / MinIO)</label>
+                                <input type="text" id="cluster-db-node" value="" oninput="renderClusterAssistantUI()">
+                            </div>
+                        </div>
+
+                        <div class="form-row" style="margin-top: 8px;">
+                            <div class="form-group">
+                                <label for="cluster-vps-user">User SSH</label>
+                                <input type="text" id="cluster-vps-user" value="">
+                            </div>
+                            <div class="form-group">
+                                <label for="cluster-key-choice">Pilih SSH Key (.pem)</label>
+                                <select id="cluster-key-choice" onchange="toggleClusterCustomKey()">
+                                    <option value="nginxonly.pem">🔑 Default (nginxonly.pem)</option>
+                                    <option value="ls-key.pem">🔑 Licensing Key (ls-key.pem)</option>
+                                    <option value="custom">📁 Path Kustom / Input Manual...</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="cluster-sudo-pass">Password Sudo VPS</label>
+                                <input type="password" id="cluster-sudo-pass" value="1">
+                            </div>
+                        </div>
+
+                        <div class="form-group" id="cluster-custom-key-group" style="display: none; margin-top: 8px;">
+                            <label for="cluster-key-path">Full Path SSH Key Kustom (.pem)</label>
+                            <input type="text" id="cluster-key-path" placeholder="D:\Path\To\your-key.pem">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. TOMBOL AKSI EKSEKUSI CLUSTER -->
+            <div style="display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 16px;">
+                <button class="btn btn-secondary" id="btn-test-cluster-nodes" type="button" onclick="testClusterConnectivity()">
+                    🔍 1A. Tes Koneksi SSH Seluruh Node
+                </button>
+                <button class="btn btn-secondary" id="btn-test-cluster-lb" type="button" onclick="testClusterLoadBalancer()" style="border-color: rgba(56,189,248,0.5); color: #38bdf8;">
+                    ⚖️ 1B. Uji Distribusi Load Balancer
+                </button>
+                <button class="btn btn-secondary" id="btn-run-cluster-switch" type="button" onclick="runClusterDeployment(true)" style="border-color: rgba(52,211,153,0.5); color: #34d399;">
+                    ⚡ 2A. Update Saklar Load Balancer Saja (3 Detik)
+                </button>
+                <button class="btn btn-primary" id="btn-run-cluster-deploy" type="button" onclick="runClusterDeployment(false)">
+                    🚀 2B. Provisioning Penuh &amp; Sync Zero-Touch .env
+                </button>
+            </div>
+
+            <!-- 3. PANEL TRANSPARANSI PROGRES 5-FASE & PROGRESS BAR -->
+            <div style="margin-top: 18px; background: rgba(15,23,42,0.65); border: 1px solid var(--glass-border); border-radius: 16px; padding: 16px 18px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <span style="font-size: 13.5px; font-weight: 700; color: #fff;">📊 Transparansi Progres Orkestrasi Cluster</span>
+                        <span id="cluster-progress-stage-label" style="font-size: 12px; color: #a78bfa; font-weight: 600;">Menunggu perintah eksekusi...</span>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 12px; font-family: 'Fira Code', monospace; font-size: 12px;">
+                        <span id="cluster-elapsed-timer" style="color: var(--text-muted);">⏱️ 00:00</span>
+                        <span id="cluster-progress-pct" style="color: #34d399; font-weight: 700;">0%</span>
                     </div>
                 </div>
 
-                <div class="form-group" id="cluster-custom-key-group" style="display: none; margin-top: 15px;">
-                    <label for="cluster-key-path">Full Path SSH Key Kustom (.pem)</label>
-                    <input type="text" id="cluster-key-path" placeholder="D:\Path\To\your-key.pem">
+                <!-- Progress Bar -->
+                <div class="progress-bar-container" style="height: 10px; margin-bottom: 14px;">
+                    <div class="progress-bar-fill" id="cluster-progress-bar" style="width: 0%;"></div>
+                </div>
+
+                <!-- 5-Phase Visual Cards -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px;">
+                    <div id="cphase-card-1" style="padding: 9px 11px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07);">
+                        <div style="font-size: 11px; font-weight: 700; color: #fff;" id="cphase-icon-1">⏸️ FASE 1</div>
+                        <div style="font-size: 10.5px; color: var(--text-muted); margin-top: 2px;">Pre-Flight SSH &amp; Dynamic Probe</div>
+                    </div>
+                    <div id="cphase-card-2" style="padding: 9px 11px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07);">
+                        <div style="font-size: 11px; font-weight: 700; color: #fff;" id="cphase-icon-2">⏸️ FASE 2</div>
+                        <div style="font-size: 10.5px; color: var(--text-muted); margin-top: 2px;">Shared State LAN, DB, Redis &amp; UFW</div>
+                    </div>
+                    <div id="cphase-card-3" style="padding: 9px 11px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07);">
+                        <div style="font-size: 11px; font-weight: 700; color: #fff;" id="cphase-icon-3">⏸️ FASE 3</div>
+                        <div style="font-size: 10.5px; color: var(--text-muted); margin-top: 2px;">OS Bootstrap, Tuning &amp; Sync .env</div>
+                    </div>
+                    <div id="cphase-card-4" style="padding: 9px 11px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07);">
+                        <div style="font-size: 11px; font-weight: 700; color: #fff;" id="cphase-icon-4">⏸️ FASE 4</div>
+                        <div style="font-size: 10.5px; color: var(--text-muted); margin-top: 2px;">Saklar Caddy Load Balancer</div>
+                    </div>
+                    <div id="cphase-card-5" style="padding: 9px 11px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07);">
+                        <div style="font-size: 11px; font-weight: 700; color: #fff;" id="cphase-icon-5">⏸️ FASE 5</div>
+                        <div style="font-size: 10.5px; color: var(--text-muted); margin-top: 2px;">Verifikasi Live Health Cluster</div>
+                    </div>
                 </div>
             </div>
 
-            <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
-                <button class="btn btn-secondary" id="btn-test-cluster-nodes" type="button" onclick="testClusterConnectivity()">
-                    🔍 Tes Koneksi Seluruh Node Cluster
-                </button>
-                <button class="btn btn-primary" id="btn-run-cluster-deploy" type="button" onclick="runClusterDeployment()">
-                    🚀 Mulai Multi-Node Cluster Deployment
-                </button>
-            </div>
-
-            <div class="terminal-card" style="margin-top: 25px;">
+            <!-- 4. REALTIME TERMINAL STREAMER -->
+            <div class="terminal-card" style="margin-top: 14px;">
                 <div class="terminal-header">
                     <span>🖥️ Realtime Cluster Orchestrator Terminal Output Streamer</span>
                 </div>
-                <div class="terminal-body" id="cluster-terminal-output">
+                <div class="console-container" id="cluster-terminal-output" style="height: 320px; border-top-left-radius: 0; border-top-right-radius: 0;">
                     <div class="term-line" style="color: var(--text-muted);">Menunggu eksekusi deployment cluster...</div>
                 </div>
             </div>
+
+            <!-- 5. ALAT PENGUJIAN BEBAN (COLLAPSIBLE / LIPAT DEFAULT AGAR TIDAK MENGHALANGI LOG DEPLOY) -->
+            <details style="margin-top: 16px; background: rgba(15,23,42,0.58); border: 1px solid rgba(245,158,11,0.3); border-radius: 14px; overflow: hidden;">
+                <summary style="list-style: none; cursor: pointer; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; user-select: none; background: rgba(245,158,11,0.06);">
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                        <span style="font-size: 13.5px; font-weight: 800; color: #fbbf24;">🔥 Virtual CBT Stress Test &amp; Simulasi Kapasitas (500–2.000 Siswa)</span>
+                        <span id="cbt-stress-badge" class="badge badge-info" style="font-size: 11px;">Siap Uji</span>
+                    </div>
+                    <span style="font-size: 11.5px; font-weight: 700; color: #cbd5e1; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); padding: 4px 10px; border-radius: 8px;">▾ Buka / Tutup Alat Uji</span>
+                </summary>
+                <div style="padding: 16px 18px; border-top: 1px solid rgba(255,255,255,0.08);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.08);">
+                        <div style="font-size: 12px; color: var(--text-muted);">
+                            Simulasikan ribuan siswa CBT nyata (JWT Auth + Redis Autosave Jawaban + PostgreSQL Daftar Ujian) dengan HTTP Keep-Alive lintas seluruh node worker.
+                        </div>
+                        <!-- Quick Capacity Presets -->
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                            <button type="button" class="btn btn-secondary" onclick="applyCbtStressPreset(500, 'cbt_mixed', 8, 25)" style="padding: 5px 10px; font-size: 11px;">👨‍🎓 500 Siswa</button>
+                            <button type="button" class="btn btn-secondary" onclick="applyCbtStressPreset(800, 'cbt_mixed', 8, 25)" style="padding: 5px 10px; font-size: 11px;">👨‍🎓 800 Siswa</button>
+                            <button type="button" class="btn btn-secondary" onclick="applyCbtStressPreset(1400, 'cbt_mixed', 8, 30)" style="padding: 5px 10px; font-size: 11px; border-color: rgba(251,191,36,0.6); color: #fbbf24; font-weight: 700;">🎯 1.400 Siswa (Target Senin)</button>
+                            <button type="button" class="btn btn-secondary" onclick="applyCbtStressPreset(2000, 'cbt_mixed', 8, 30)" style="padding: 5px 10px; font-size: 11px;">🚀 2.000 Siswa</button>
+                            <button type="button" class="btn btn-secondary" onclick="applyCbtStressPreset(1400, 'cbt_login_burst', 2, 20)" style="padding: 5px 10px; font-size: 11px; border-color: rgba(248,113,113,0.5); color: #fca5a5;">💥 1.400 Burst Serentak</button>
+                        </div>
+                    </div>
+
+                    <!-- Stress Parameters Row -->
+                    <div class="form-row" style="margin-bottom: 14px;">
+                        <div class="form-group">
+                            <label for="cbt-stress-vus">Jumlah Siswa Serentak (Virtual Users)</label>
+                            <input type="number" id="cbt-stress-vus" value="1400" min="10" max="5000" step="50">
+                        </div>
+                        <div class="form-group">
+                            <label for="cbt-stress-scenario">Skenario Beban Ujian CBT</label>
+                            <select id="cbt-stress-scenario">
+                                <option value="cbt_mixed">🎯 Simulasi Ujian Nyata (78% Autosave Jawaban Redis + 22% Muat Jadwal DB)</option>
+                                <option value="cbt_autosave">⚡ Full CBT Autosave Jawaban (POST /api/cbt/engine/.../sync ke Redis)</option>
+                                <option value="cbt_login_burst">💥 Rush Masuk Ruang &amp; Muat Jadwal Serentak (GET /api/cbt/engine/my-exams)</option>
+                                <option value="raw_throughput">🏎️ Raw Load Balancer Throughput (GET /api/cluster/health Maksimal)</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="cbt-stress-think">Jeda Klik Siswa (Think Time Detik)</label>
+                            <input type="number" id="cbt-stress-think" value="8" min="1" max="60" step="1" title="Rata-rata siswa klik opsi jawaban setiap 8-15 detik">
+                        </div>
+                        <div class="form-group">
+                            <label for="cbt-stress-duration">Durasi Uji (Detik)</label>
+                            <input type="number" id="cbt-stress-duration" value="30" min="10" max="300" step="5">
+                        </div>
+                    </div>
+
+                    <!-- Live Telemetry Metrics Cards -->
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px;">
+                        <div style="background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 10px 12px;">
+                            <div style="font-size: 11px; color: var(--text-muted);">Throughput Live (RPS)</div>
+                            <div id="stress-metric-rps" style="font-size: 20px; font-weight: 800; color: #38bdf8; font-family: 'Fira Code', monospace;">0 req/s</div>
+                            <div id="stress-metric-total" style="font-size: 11px; color: #94a3b8;">Total: 0 req</div>
+                        </div>
+                        <div style="background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 10px 12px;">
+                            <div style="font-size: 11px; color: var(--text-muted);">Latensi Rata-Rata &amp; Median</div>
+                            <div id="stress-metric-avg" style="font-size: 20px; font-weight: 800; color: #34d399; font-family: 'Fira Code', monospace;">0 ms</div>
+                            <div id="stress-metric-p50" style="font-size: 11px; color: #94a3b8;">p50 (Median): 0 ms</div>
+                        </div>
+                        <div style="background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 10px 12px;">
+                            <div style="font-size: 11px; color: var(--text-muted);">Latensi Puncak (p95 / p99)</div>
+                            <div id="stress-metric-p95" style="font-size: 20px; font-weight: 800; color: #fbbf24; font-family: 'Fira Code', monospace;">0 ms</div>
+                            <div id="stress-metric-p99" style="font-size: 11px; color: #94a3b8;">p99: 0 ms | Max: 0 ms</div>
+                        </div>
+                        <div style="background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 10px 12px;">
+                            <div style="font-size: 11px; color: var(--text-muted);">Tingkat Sukses HTTP 200</div>
+                            <div id="stress-metric-success" style="font-size: 20px; font-weight: 800; color: #4ade80; font-family: 'Fira Code', monospace;">100%</div>
+                            <div id="stress-metric-errors" style="font-size: 11px; color: #94a3b8;">Sukses: 0 | Gagal: 0</div>
+                        </div>
+                    </div>
+
+                    <!-- Per-Node & Worker Distribution Bar -->
+                    <div id="stress-node-distribution-box" style="background: rgba(0,0,0,0.28); border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 12px; color: #cbd5e1;">
+                        ⚖️ <strong>Distribusi Beban Per-Node &amp; Worker:</strong> <span style="color: var(--text-muted);">Klik tombol Mulai Stress Test untuk melihat pembagian beban ke seluruh PM2 worker secara real-time.</span>
+                    </div>
+
+                    <!-- Action Buttons -->
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                        <div id="stress-verdict-banner" style="font-size: 12.5px; font-weight: 700; color: #cbd5e1;">
+                            💡 Pilih kapasitas siswa atau klik tombol preset di kanan atas, lalu jalankan simulasi.
+                        </div>
+                        <div style="display: flex; gap: 10px;">
+                            <button type="button" class="btn btn-secondary" id="btn-stop-cbt-stress" onclick="stopCbtStressTestUI()" style="display: none; border-color: rgba(239,68,68,0.6); color: #f87171;">
+                                ⏹️ Hentikan Stress Test
+                            </button>
+                            <button type="button" class="btn btn-primary" id="btn-start-cbt-stress" onclick="startCbtStressTestUI()" style="background: linear-gradient(135deg, #f59e0b, #d97706); border: none; font-weight: 800;">
+                                🔥 Mulai Simulasi Stress Test CBT
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </details>
         </div>
     </div>
 
@@ -875,8 +1065,7 @@
                 <div style="flex: 1; min-width: 220px;">
                     <label style="display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 6px;">Pilih Target Server</label>
                     <select id="log-target-preset" style="width: 100%; padding: 10px; border-radius: 10px; background: rgba(0,0,0,0.4); border: 1px solid var(--glass-border); color: #fff; font-size: 13px;" onchange="onLogTargetPresetChange()">
-                        <option value="local">💻 Server Windows Lokal (Localhost)</option>
-                        <!-- Populated dynamically via JS -->
+                        <!-- Populated dynamically via JS (Linux Presets Only) -->
                     </select>
                 </div>
 
@@ -903,22 +1092,35 @@
             </div>
 
             <!-- Log Terminal Output -->
-            <div style="border-radius: 16px; overflow: hidden; border: 1px solid var(--glass-border);">
-                <div class="terminal-header">
-                    <div class="terminal-dots">
-                        <span class="dot dot-red"></span>
-                        <span class="dot dot-yellow"></span>
-                        <span class="dot dot-green"></span>
+            <div style="border-radius: 16px; overflow: hidden; border: 1px solid var(--glass-border); background: #070b14;">
+                <div class="terminal-header" style="flex-wrap: wrap; gap: 10px; padding: 10px 16px;">
+                    <div style="display: flex; align-items: center; gap: 12px;">
+                        <div class="terminal-dots">
+                            <span class="dot dot-red"></span>
+                            <span class="dot dot-yellow"></span>
+                            <span class="dot dot-green"></span>
+                        </div>
+                        <div id="log-terminal-title" style="font-family: 'Fira Code', monospace; font-size: 12px; color: #a78bfa; font-weight: 600;">bash - pm2 log stream session</div>
                     </div>
-                    <div id="log-terminal-title" style="font-family: 'Fira Code', monospace; font-size: 12px; color: #a78bfa;">bash - pm2 log stream session</div>
-                    <div style="display: flex; gap: 12px; align-items: center; font-size: 11px; color: var(--text-muted);">
-                        <label style="display: flex; align-items: center; gap: 4px; cursor: pointer;">
+
+                    <!-- Level Filter Pills & Keyword Search -->
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <div style="display: inline-flex; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 2px; gap: 2px;">
+                            <button type="button" id="log-filter-btn-ALL" onclick="setLogFilterLevel('ALL')" style="background: rgba(139,92,246,0.3); color: #fff; border: none; border-radius: 6px; padding: 3px 9px; font-size: 11px; font-weight: 700; cursor: pointer;">Semua</button>
+                            <button type="button" id="log-filter-btn-INFO" onclick="setLogFilterLevel('INFO')" style="background: transparent; color: #38bdf8; border: none; border-radius: 6px; padding: 3px 9px; font-size: 11px; font-weight: 700; cursor: pointer;">INFO</button>
+                            <button type="button" id="log-filter-btn-WARN" onclick="setLogFilterLevel('WARN')" style="background: transparent; color: #fbbf24; border: none; border-radius: 6px; padding: 3px 9px; font-size: 11px; font-weight: 700; cursor: pointer;">WARN</button>
+                            <button type="button" id="log-filter-btn-ERROR" onclick="setLogFilterLevel('ERROR')" style="background: transparent; color: #f87171; border: none; border-radius: 6px; padding: 3px 9px; font-size: 11px; font-weight: 700; cursor: pointer;">ERROR</button>
+                        </div>
+
+                        <input type="text" id="log-search-keyword" placeholder="🔍 Cari modul / teks log..." oninput="applyLogFilterUI()" style="width: 190px; padding: 4px 10px; border-radius: 8px; background: rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.12); color: #fff; font-size: 11.5px;">
+
+                        <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 11.5px; color: var(--text-muted); margin: 0;">
                             <input type="checkbox" id="log-autoscroll-check" checked> Auto-Scroll
                         </label>
-                        <span id="log-lines-counter" style="font-family: 'Fira Code', monospace;">0 baris</span>
+                        <span id="log-lines-counter" style="font-family: 'Fira Code', monospace; font-size: 11.5px; color: #34d399; font-weight: 600;">0 baris</span>
                     </div>
                 </div>
-                <div class="console-container" id="log-terminal-output" style="height: 480px; border-top: none; border-top-left-radius: 0; border-top-right-radius: 0; font-size: 12.5px; line-height: 1.6;">
+                <div class="console-container" id="log-terminal-output" style="height: 540px; border-top: none; border-top-left-radius: 0; border-top-right-radius: 0; font-size: 12px; line-height: 1.55; padding: 10px 14px;">
                     <div style="color: var(--text-muted); padding: 10px;">Pilih target server di atas lalu klik <strong>▶ Start Stream Log</strong> untuk memantau log secara real-time.</div>
                 </div>
             </div>
@@ -932,29 +1134,31 @@
                 <h1>🩺 MONITOR HEALTH LAYANAN SERVER & WORKERS</h1>
                 <p>Pantau Kesehatan Real-Time Caddy Proxy, Process PM2, Enkripsi, & Tunnel VPN</p>
             </div>
-            <div style="display: flex; gap: 10px;">
-                <button id="health-auto-refresh-toggle-btn" class="btn btn-secondary" type="button" onclick="toggleHealthAutoRefresh()" style="border-color: rgba(52,211,153,0.4); color: #34d399;">🟢 Auto-Refresh (Live 10s)</button>
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <button id="health-record-btn" class="btn btn-secondary" type="button" onclick="toggleHealthRecording()" style="border-color: rgba(248,113,113,0.4); color: #fca5a5;">⏺️ Rekam Log (0)</button>
+                <button id="health-export-csv-btn" class="btn btn-secondary" type="button" onclick="exportHealthCsv()" style="border-color: rgba(56,189,248,0.4); color: #7dd3fc;">📥 Export CSV</button>
+                <button id="health-fullscreen-btn" class="btn btn-secondary" type="button" onclick="toggleHealthFullscreen()" style="border-color: rgba(139,92,246,0.45); color: #c4b5fd;">🖥️ Fokus Fullscreen</button>
+                <button id="health-auto-refresh-toggle-btn" class="btn btn-secondary" type="button" onclick="toggleHealthAutoRefresh()" style="border-color: rgba(52,211,153,0.4); color: #34d399;">🟢 Auto-Refresh (Live 15s)</button>
                 <button class="btn btn-secondary" type="button" onclick="refreshHealthMatrixUI()">🔄 Refresh Manual</button>
             </div>
         </div>
 
-        <div class="wizard-body" style="gap: 20px; display: flex; flex-direction: column;">
-            <!-- Target Selection Header -->
-            <div style="background: rgba(15,23,42,0.6); border: 1px solid var(--glass-border); border-radius: 16px; padding: 20px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between;">
-                <div style="flex: 1; min-width: 250px;">
-                    <label style="display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 6px;">Pilih Target Server VPS/Lokal</label>
-                    <select id="health-target-preset" style="width: 100%; padding: 10px; border-radius: 10px; background: rgba(0,0,0,0.4); border: 1px solid var(--glass-border); color: #fff; font-size: 13px;" onchange="refreshHealthMatrixUI()">
-                        <option value="local">💻 Server Windows Lokal (Localhost)</option>
-                        <!-- Populated dynamically -->
+        <div class="wizard-body" style="gap: 12px; display: flex; flex-direction: column;">
+            <!-- Target Selection Header (Compact 1-Line Toolbar) -->
+            <div style="background: rgba(15,23,42,0.6); border: 1px solid var(--glass-border); border-radius: 14px; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;">
+                <div style="display: flex; align-items: center; gap: 10px; flex: 1; min-width: 260px;">
+                    <label style="font-size: 12px; font-weight: 600; color: var(--text-muted); white-space: nowrap;">Target Server:</label>
+                    <select id="health-target-preset" style="flex: 1; max-width: 440px; padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,0.4); border: 1px solid var(--glass-border); color: #fff; font-size: 12.5px;" onchange="refreshHealthMatrixUI()">
+                        <!-- Populated dynamically (Linux Presets Only) -->
                     </select>
                 </div>
                 <div>
-                    <button class="btn btn-primary" type="button" onclick="refreshHealthMatrixUI()" style="padding: 10px 24px; font-weight: 700;">🩺 Muat Ulang Diagnosa Health</button>
+                    <button class="btn btn-primary" type="button" onclick="refreshHealthMatrixUI()" style="padding: 8px 18px; font-size: 12.5px; font-weight: 700;">🩺 Muat Ulang Diagnosa Health</button>
                 </div>
             </div>
 
             <!-- Health Grid Display Container -->
-            <div id="health-matrix-display" style="display: flex; flex-direction: column; gap: 20px;">
+            <div id="health-matrix-display" style="display: flex; flex-direction: column; gap: 12px;">
                 <div style="color: var(--text-muted); text-align: center; padding: 40px;">Pilih target server di atas untuk menampilkan status kesehatan layanan...</div>
             </div>
         </div>
@@ -1030,18 +1234,18 @@
 <!-- @@include('modals/iops-modal.html') -->
 <!-- @@include('modals/purge-modal.html') -->
 
-<script src="/js/preset-picker.js?v=20260919_v5"></script>
-<script src="/js/app.js?v=20260919_v5"></script>
-<script src="/js/wizard.js?v=20260919_v5"></script>
+<script src="/js/preset-picker.js?v=20261127_v5"></script>
+<script src="/js/app.js?v=20261127_v5"></script>
+<script src="/js/wizard.js?v=20261127_v5"></script>
 <script src="/js/presets/capacity-calc.js?v=20260919_v5"></script>
 <script src="/js/presets/audit-report-pdf.js?v=20260919_v5"></script>
 <script src="/js/presets/benchmark-iops.js?v=20260919_v5"></script>
 <script src="/js/presets/presets-ui.js?v=20260919_v5"></script>
 <script src="/js/presets/presets-runner.js?v=20260919_v5"></script>
 <script src="/js/presets.js?v=20260919_v5"></script>
-<script src="/js/cluster.js?v=20260919_v5"></script>
-<script src="/js/logs.js?v=20260919_v5"></script>
-<script src="/js/health.js?v=20260919_v5"></script>
+<script src="/js/cluster.js?v=20261127_v5"></script>
+<script src="/js/logs.js?v=20261127_v6"></script>
+<script src="/js/health.js?v=20261127_v9"></script>
 <script src="/js/audit.js?v=20260919_v5"></script>
 <script src="/js/purge.js?v=20261002_v2"></script>
 
