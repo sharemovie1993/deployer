@@ -6,7 +6,7 @@ param (
     [string]$TargetUser = "asep",
     [string]$KeyPath = "",
     [string]$SudoPass = "",
-    [string]$DeployScenario = "onpremise",
+    [string]$DeployScenario = "saas-local",
     [string]$TargetDomain = "",
     [string]$BackendPort = "3003",
     [string]$FrontendPort = "5175",
@@ -270,19 +270,11 @@ $defaultDomain = Get-EnvValue -Path $localEnvPath -Key "MAIN_DOMAIN" -DefaultVal
 $defaultNodeName = Get-EnvValue -Path $localEnvPath -Key "NODE_NAME" -DefaultValue "node-$($NEW_IP.Replace('.', '-'))"
 
 if ($Silent) {
-    $DEPLOY_SCENARIO = $DeployScenario.ToLower().Trim()
-    if ($DEPLOY_SCENARIO -ne "saas-public" -and $DEPLOY_SCENARIO -ne "saas-local" -and $DEPLOY_SCENARIO -ne "onpremise") {
-        throw "Invalid DeployScenario '$DeployScenario'. Harus salah satu dari: 'saas-public', 'saas-local', 'onpremise'."
-    }
+    $DEPLOY_SCENARIO = "saas-local"
     $TARGET_DOMAIN = $TargetDomain
     $B_PORT = $BackendPort
     $F_PORT = $FrontendPort
-    $SSL_SCENARIO = $sslScenario
-    $isPrivateIP = ($NEW_IP -match "^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|127\.)")
-    if ($isPrivateIP -and $SSL_SCENARIO -eq "letsencrypt") {
-        Show-Log "Deteksi IP Jaringan Lokal ($NEW_IP) -> Mengalihkan SSL Scenario dari letsencrypt ke sync (Server Lisensi Wildcard)..." "Yellow"
-        $SSL_SCENARIO = "sync"
-    }
+    $SSL_SCENARIO = if ($sslScenario -and $sslScenario -ne "letsencrypt") { $sslScenario } else { "sync" }
     $CF_TOKEN = $cfToken
     $DB_URL = $DbUrl
     $INSTALL_POSTGRES = if ($InstallPostgres) { $InstallPostgres } else { if ($DbUrl.Contains("localhost") -or $DbUrl.Contains("127.0.0.1")) { "Y" } else { "N" } }
@@ -294,52 +286,23 @@ if ($Silent) {
     $LICENSE_SERVER_URL = $LicenseServerUrl
     $LICENSE_KEY = $LicenseKey
 } else {
-    Write-Host "Pilih Skenario Deployment Absenta:"
-    Write-Host " 1) saas-public : Cloud VPS Multi-Tenant (Akses publik langsung, contoh: https://app.absenta.id)"
-    Write-Host " 2) saas-local  : Server Rumah/Kantor Multi-Tenant (Online via EasyTunnel WireGuard)"
-    Write-Host " 3) onpremise   : Dedicated 1 Sekolah (Hybrid: Akses cepat LAN Lokal + Online via EasyTunnel)"
-    $scenarioChoice = Read-Host "Pilih [1-3] (Default: 1)"
+    $DEPLOY_SCENARIO = "saas-local"
+    Write-Host " -> Arsitektur Deployment: Unified Hybrid Platform (saas-local)" -ForegroundColor Green
 
-    $DEPLOY_SCENARIO = "saas-public"
-    if ($scenarioChoice -eq "2") {
-        $DEPLOY_SCENARIO = "saas-local"
-    } elseif ($scenarioChoice -eq "3") {
-        $DEPLOY_SCENARIO = "onpremise"
-    }
-
-    if ($DEPLOY_SCENARIO -eq "saas-public" -or $DEPLOY_SCENARIO -eq "saas-local") {
-        $TARGET_DOMAIN = (Read-Host "Masukkan Domain Utama Platform SaaS [$defaultDomain]").Trim()
-        if ([string]::IsNullOrWhiteSpace($TARGET_DOMAIN)) { $TARGET_DOMAIN = $defaultDomain }
-    } else {
-        $suggestedDomain = if (-not [string]::IsNullOrWhiteSpace($defaultDomain) -and $defaultDomain -ne "localhost") { $defaultDomain } else { $NEW_IP }
-        $TARGET_DOMAIN = (Read-Host "Masukkan Domain / IP Akses Sekolah [$suggestedDomain]").Trim()
-        if ([string]::IsNullOrWhiteSpace($TARGET_DOMAIN)) { $TARGET_DOMAIN = $suggestedDomain }
-    }
+    $TARGET_DOMAIN = (Read-Host "Masukkan Domain Utama Platform / Sekolah [$defaultDomain]").Trim()
+    if ([string]::IsNullOrWhiteSpace($TARGET_DOMAIN)) { $TARGET_DOMAIN = $defaultDomain }
 
     $B_PORT = (Read-Host "Masukkan Port Backend [$defaultBPort]").Trim()
     if ([string]::IsNullOrWhiteSpace($B_PORT)) { $B_PORT = $defaultBPort }
 
     $F_PORT = (Read-Host "Masukkan Port Frontend [5175]").Trim()
     if ([string]::IsNullOrWhiteSpace($F_PORT)) { $F_PORT = "5175" }
-    $SSL_SCENARIO = "letsencrypt"
+    $SSL_SCENARIO = "sync"
     $CF_TOKEN = ""
-    if ($DEPLOY_SCENARIO -eq "saas-public") {
-        Write-Host "`nPilih Konfigurasi SSL untuk SaaS Cloud VPS:" -ForegroundColor White
-        Write-Host " 1) Let's Encrypt Otomatis (HTTP-01, default terpercaya gembok hijau)" -ForegroundColor White
-        Write-Host " 2) Cloudflare DNS-01 Challenge (Wajib untuk Wildcard *.domain.com)" -ForegroundColor White
-        Write-Host " 3) Sinkronisasi / Custom SSL" -ForegroundColor White
-        $sslChoice = Read-Host "Pilih [1-3] (Default: 1)"
-        if ($sslChoice -eq "2") {
-            $SSL_SCENARIO = "cloudflare"
-            $CF_TOKEN = (Read-Host "Masukkan Cloudflare API Token (untuk SSL DNS Challenge)").Trim()
-        } elseif ($sslChoice -eq "3") {
-            $SSL_SCENARIO = "sync"
-        } else {
-            $SSL_SCENARIO = "letsencrypt"
-        }
+    if ($false) {
     } else {
-        Write-Host "`nPilih Konfigurasi SSL untuk Server Lokal / On-Premise:" -ForegroundColor White
-        Write-Host " 1) Sinkronisasi Otomatis dari Server Lisensi via EasyTunnel (sync, rekomendasi)" -ForegroundColor White
+        Write-Host "`nPilih Konfigurasi SSL:" -ForegroundColor White
+        Write-Host " 1) Sinkronisasi Wildcard SSL Otomatis dari Server Lisensi (sync, standar utama)" -ForegroundColor White
         Write-Host " 2) SSL Internal / Self-Signed (internal, khusus Full Offline LAN)" -ForegroundColor White
         Write-Host " 3) Cloudflare DNS-01 Challenge (cloudflare)" -ForegroundColor White
         $sslChoice = Read-Host "Pilih [1-3] (Default: 1)"
@@ -477,7 +440,7 @@ if ($Silent) {
 
                                     if ($confirmRes.success) {
                                         $LICENSE_KEY = $confirmRes.license_key
-                                        $DEPLOY_SCENARIO = "onpremise"
+                                        $DEPLOY_SCENARIO = "saas-local"
                                         $TARGET_DOMAIN = $confirmRes.domain
                                         Write-Host "`n🎉 SUKSES! Migrasi subdomain ke On-Premise Berhasil!" -ForegroundColor Green
                                         Write-Host "Lisensi Server Fisik (Gratis/Aktif): $LICENSE_KEY" -ForegroundColor Green
@@ -570,7 +533,7 @@ if ($Silent) {
                             $regSuccess = $true
                             
                             # Set default domain and scenario for next steps
-                            $DEPLOY_SCENARIO = "onpremise"
+                            $DEPLOY_SCENARIO = "saas-local"
                             $TARGET_DOMAIN = "$slugInput.$TUNNEL_BASE_DOMAIN"
                         } else {
                             Write-Host "[ERROR] $($response.message)" -ForegroundColor Red
@@ -802,6 +765,14 @@ echo '$SUDO_PASS' | sudo -S apt-get update -y || {
 }
 echo '$SUDO_PASS' | sudo -S apt-get install -y curl git tar ufw build-essential wireguard openresolv python3
 
+# Instalasi LibreOffice Headless untuk konversi PPTX/DOCX -> PDF di Bahan Ajar KBM
+if ! command -v libreoffice >/dev/null 2>&1; then
+    echo "Menginstal LibreOffice (Impress & Writer) untuk pratinjau PPTX/DOCX Bahan Ajar..."
+    echo '$SUDO_PASS' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get install -y libreoffice-impress libreoffice-writer libreoffice-calc libreoffice-common fonts-crosextra-carlito fonts-crosextra-caladea || echo "Peringatan: gagal menginstal LibreOffice (pratinjau PPTX/DOCX/XLSX opsional)."
+else
+    echo "✓ LibreOffice sudah terpasang."
+fi
+
 # Install Node 20
 if ! command -v node &>/dev/null; then
     curl -fsSL https://deb.nodesource.com/setup_20.x -o /tmp/nodesource_setup.sh
@@ -1008,6 +979,30 @@ rm -f /tmp/90-wireguard
 
 echo '$SUDO_PASS' | sudo -S mkdir -p /var/www/$TARGET_SUBDIR
 echo '$SUDO_PASS' | sudo -S chown ${NEW_USER}:${NEW_USER} /var/www/$TARGET_SUBDIR
+
+echo "Mengonfigurasi Zona Waktu OS ($DEFAULT_TIMEZONE) & Sinkronisasi NTP (Chrony)..."
+echo '$SUDO_PASS' | sudo -S timedatectl set-timezone "$DEFAULT_TIMEZONE" 2>/dev/null || echo '$SUDO_PASS' | sudo -S ln -sf "/usr/share/zoneinfo/$DEFAULT_TIMEZONE" /etc/localtime || true
+if ! command -v chronyc >/dev/null 2>&1; then
+    echo '$SUDO_PASS' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 install -y chrony >/dev/null 2>&1 || true
+fi
+if command -v chronyc >/dev/null 2>&1; then
+    echo '$SUDO_PASS' | sudo -S mkdir -p /etc/chrony/conf.d
+    cat << 'CHRONY_EOF' | sudo tee /etc/chrony/conf.d/99-absenta-ntp.conf >/dev/null
+pool id.pool.ntp.org iburst
+pool pool.ntp.org iburst
+makestep 1.0 3
+rtcsync
+CHRONY_EOF
+    echo '$SUDO_PASS' | sudo -S systemctl disable --now systemd-timesyncd 2>/dev/null || true
+    echo '$SUDO_PASS' | sudo -S systemctl enable chrony 2>/dev/null || echo '$SUDO_PASS' | sudo -S systemctl enable chronyd 2>/dev/null || true
+    echo '$SUDO_PASS' | sudo -S systemctl restart chrony 2>/dev/null || echo '$SUDO_PASS' | sudo -S systemctl restart chronyd 2>/dev/null || true
+    echo '$SUDO_PASS' | sudo -S chronyc -a makestep >/dev/null 2>&1 || true
+else
+    echo '$SUDO_PASS' | sudo -S systemctl enable --now systemd-timesyncd 2>/dev/null || true
+    echo '$SUDO_PASS' | sudo -S timedatectl set-ntp true 2>/dev/null || true
+fi
+NTP_STATUS=`$(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo "unknown")
+echo "Zona waktu OS: `$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || echo '$DEFAULT_TIMEZONE') | NTP synchronized: `$NTP_STATUS"
 echo 'Provisioning dasar selesai.'
 "@
 
@@ -1107,6 +1102,28 @@ if grep -q "^DEFAULT_TIMEZONE=" absenta_backend/.env; then
     sed -i "s|^DEFAULT_TIMEZONE=.*|DEFAULT_TIMEZONE=$DEFAULT_TIMEZONE|g" absenta_backend/.env
 else
     echo "DEFAULT_TIMEZONE=$DEFAULT_TIMEZONE" >> absenta_backend/.env
+fi
+if grep -q "^TZ=" absenta_backend/.env; then
+    sed -i "s|^TZ=.*|TZ=$DEFAULT_TIMEZONE|g" absenta_backend/.env
+else
+    echo "TZ=$DEFAULT_TIMEZONE" >> absenta_backend/.env
+fi
+
+# Zero-Touch Cluster Readiness Defaults (Primary Node Identity)
+if grep -q "^NODE_NAME=" absenta_backend/.env; then
+    sed -i "s|^NODE_NAME=.*|NODE_NAME=\"absenta-node-1\"|g" absenta_backend/.env
+else
+    echo "NODE_NAME=\"absenta-node-1\"" >> absenta_backend/.env
+fi
+if grep -q "^NODE_ID=" absenta_backend/.env; then
+    sed -i "s|^NODE_ID=.*|NODE_ID=\"absenta-node-1\"|g" absenta_backend/.env
+else
+    echo "NODE_ID=\"absenta-node-1\"" >> absenta_backend/.env
+fi
+if grep -q "^CLUSTER_NODE_ROLE=" absenta_backend/.env; then
+    sed -i "s|^CLUSTER_NODE_ROLE=.*|CLUSTER_NODE_ROLE=\"primary\"|g" absenta_backend/.env
+else
+    echo "CLUSTER_NODE_ROLE=\"primary\"" >> absenta_backend/.env
 fi
 
 # Pastikan JWT_SECRET terisi minimal 32 karakter (Production Hardened)
@@ -1225,11 +1242,11 @@ pm2 delete ecosystem.config.js || true
 pm2 start ecosystem.config.js --update-env
 
 # Kunci Enterprise Tuning Redis pada Server Baru
-echo "🔒 Mengunci Enterprise Tuning Redis (4GB, volatile-lru)..."
+echo "🔒 Mengunci Enterprise Tuning Redis (4GB, noeviction)..."
 redis-cli config set maxmemory 4gb 2>/dev/null || true
-redis-cli config set maxmemory-policy volatile-lru 2>/dev/null || true
+redis-cli config set maxmemory-policy noeviction 2>/dev/null || true
 redis-cli config rewrite 2>/dev/null || true
-echo "✅ Redis Enterprise Tuning Terkunci (maxmemory: 4GB, policy: volatile-lru)."
+echo "✅ Redis Enterprise Tuning Terkunci (maxmemory: 4GB, policy: noeviction)."
 echo '$SUDO_PASS' | sudo -S env PATH=`${PATH}:/usr/bin /usr/lib/node_modules/pm2/bin/pm2 startup systemd -u $NEW_USER --hp /home/$NEW_USER 2>/dev/null || \
 echo '$SUDO_PASS' | sudo -S env PATH=`${PATH}:/usr/local/bin pm2 startup systemd -u $NEW_USER --hp /home/$NEW_USER 2>/dev/null || true
 pm2 save
@@ -1302,13 +1319,38 @@ EOF_SYNC_SSL
     rm -f /tmp/sync-ssl-cron
 fi
 
-# 2. Susun blok konfigurasi Caddy Absenta
+# 2. Susun blok konfigurasi Caddy Absenta (Multi-Node Scale-Out Ready by Default)
 cat << EOF_CADDY_HTTP > /tmp/caddy_absenta_block.conf
 $CADDY_HOST_HTTP {
     @hashedAssets path /assets/*
     header @hashedAssets Cache-Control "public, max-age=31536000, immutable"
-    reverse_proxy /api/* 127.0.0.1:$B_PORT
-    reverse_proxy /socket.io/* 127.0.0.1:$B_PORT
+
+    # Pinning manajemen WireGuard EasyTunnel & Network ke Primary Edge Node (127.0.0.1:$B_PORT)
+    reverse_proxy /api/system/easy-tunnel* 127.0.0.1:$B_PORT
+    reverse_proxy /api/system/network* 127.0.0.1:$B_PORT
+
+    # Multi-Node Horizontal Load Balancer untuk REST API
+    reverse_proxy /api/* 127.0.0.1:$B_PORT {
+        lb_policy round_robin
+        health_uri /api/cluster/health
+        health_interval 10s
+        health_timeout 3s
+        fail_duration 10s
+        header_up X-Access-Gateway {http.request.header.X-Access-Gateway}
+        header_up X-Wireguard-Tunnel {http.request.header.X-Wireguard-Tunnel}
+        header_up X-Absenta-Access-Source {http.request.header.X-Absenta-Access-Source}
+    }
+
+    # Multi-Node Sticky Load Balancer untuk Socket.IO WebSocket
+    reverse_proxy /socket.io/* 127.0.0.1:$B_PORT {
+        lb_policy ip_hash
+        health_uri /api/cluster/health
+        health_interval 10s
+        health_timeout 3s
+        fail_duration 10s
+        header_up X-Access-Gateway {http.request.header.X-Access-Gateway}
+    }
+
     reverse_proxy /absenta-storage/* 127.0.0.1:9000
     reverse_proxy 127.0.0.1:$F_PORT
     encode gzip zstd
@@ -1321,8 +1363,33 @@ if [ ! -z "$CADDY_HOST_HTTPS" ]; then
 $CADDY_HOST_HTTPS {
     @hashedAssets path /assets/*
     header @hashedAssets Cache-Control "public, max-age=31536000, immutable"
-    reverse_proxy /api/* 127.0.0.1:$B_PORT
-    reverse_proxy /socket.io/* 127.0.0.1:$B_PORT
+
+    # Pinning manajemen WireGuard EasyTunnel & Network ke Primary Edge Node (127.0.0.1:$B_PORT)
+    reverse_proxy /api/system/easy-tunnel* 127.0.0.1:$B_PORT
+    reverse_proxy /api/system/network* 127.0.0.1:$B_PORT
+
+    # Multi-Node Horizontal Load Balancer untuk REST API
+    reverse_proxy /api/* 127.0.0.1:$B_PORT {
+        lb_policy round_robin
+        health_uri /api/cluster/health
+        health_interval 10s
+        health_timeout 3s
+        fail_duration 10s
+        header_up X-Access-Gateway {http.request.header.X-Access-Gateway}
+        header_up X-Wireguard-Tunnel {http.request.header.X-Wireguard-Tunnel}
+        header_up X-Absenta-Access-Source {http.request.header.X-Absenta-Access-Source}
+    }
+
+    # Multi-Node Sticky Load Balancer untuk Socket.IO WebSocket
+    reverse_proxy /socket.io/* 127.0.0.1:$B_PORT {
+        lb_policy ip_hash
+        health_uri /api/cluster/health
+        health_interval 10s
+        health_timeout 3s
+        fail_duration 10s
+        header_up X-Access-Gateway {http.request.header.X-Access-Gateway}
+    }
+
     reverse_proxy /absenta-storage/* 127.0.0.1:9000
     reverse_proxy 127.0.0.1:$F_PORT
     encode gzip zstd

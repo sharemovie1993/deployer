@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { executeSshCommand } = require('../ssh-helper');
+const { getPresets } = require('../preset-store');
 
 function handleBrowseFile(req, res, parsedUrl) {
     const dialogType = parsedUrl.searchParams.get('type') || 'file';
@@ -450,12 +451,18 @@ function handleTestClusterNodes(req, res) {
     req.on('end', () => {
         try {
             const data = JSON.parse(body);
-            const apiNodes = (data.apiNodes || '10.10.10.99').split(',').map(s => s.trim()).filter(Boolean);
-            const waNode = data.waNode || '10.10.10.99';
-            const lbNode = data.loadBalancerNode || '10.10.10.99';
-            const dbNode = data.dbNode || '10.10.10.99';
-            const user = data.targetUser || 'asepsuryadi';
-            const rawKeyPath = data.keyPath || 'nginxonly.pem';
+            const presets = getPresets();
+            const activePreset = (data.presetId && presets.find(p => p.id === data.presetId)) || presets.find(p => p.project !== 'licensing') || presets[0] || {};
+            const defaultIp = activePreset.vpsIp || '';
+            const defaultUser = activePreset.vpsUser || '';
+            const defaultKey = activePreset.vpsKeyPath || activePreset.sshKeyChoice || 'nginxonly.pem';
+
+            const apiNodes = (data.apiNodes || defaultIp).split(',').map(s => s.trim()).filter(Boolean);
+            const waNode = data.waNode || defaultIp;
+            const lbNode = data.loadBalancerNode || defaultIp;
+            const dbNode = data.dbNode || defaultIp;
+            const user = data.targetUser || defaultUser;
+            const rawKeyPath = data.keyPath || defaultKey;
 
             const uniqueNodes = [];
             apiNodes.forEach((ip, idx) => uniqueNodes.push({ role: `API Worker Node ${idx + 1}`, ip }));
@@ -482,6 +489,112 @@ function handleTestClusterNodes(req, res) {
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ success: true, nodes: results }));
             });
+        } catch (e) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, message: e.message }));
+        }
+    });
+}
+
+function handleTestLoadBalancer(req, res) {
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', async () => {
+        try {
+            const data = JSON.parse(body || '{}');
+            const presets = getPresets();
+            const activePreset = (data.presetId && presets.find(p => p.id === data.presetId)) || presets.find(p => p.project !== 'licensing') || presets[0] || {};
+            const lbIp = (data.loadBalancerNode || activePreset.vpsIp || '').trim();
+            const totalRequests = Math.min(20, Math.max(1, parseInt(data.count, 10) || 8));
+
+            if (!lbIp) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ success: false, message: 'IP Load Balancer (Primary Node) belum ditentukan.' }));
+            }
+
+            const results = [];
+            const distribution = {};
+
+            for (let i = 1; i <= totalRequests; i++) {
+                const t0 = Date.now();
+                try {
+                    const response = await fetch(`http://${lbIp}/api/cluster/health`, {
+                        method: 'GET',
+                        headers: {
+                            'Host': 'absenta.id',
+                            'Cache-Control': 'no-cache'
+                        },
+                        signal: AbortSignal.timeout(4000)
+                    });
+                    const latencyMs = Date.now() - t0;
+                    const json = await response.json();
+                    const nodeId = json.nodeId || 'unknown';
+                    const workerNode = json.workerNode || nodeId;
+                    const role = (json.clusterRole || 'primary').toUpperCase();
+                    const headerNode = response.headers.get('x-backend-node') || workerNode;
+                    const serverTimeMs = Number(json.serverTimeMs) || (json.timestamp ? new Date(json.timestamp).getTime() : 0);
+                    const timezone = json.timezone || null;
+                    const clockOffsetMs = serverTimeMs > 0 ? Math.round(serverTimeMs - (t0 + latencyMs / 2)) : null;
+
+                    distribution[nodeId] = (distribution[nodeId] || 0) + 1;
+                    results.push({
+                        seq: i,
+                        ok: json.status === 'ok',
+                        httpCode: response.status,
+                        nodeId,
+                        workerNode,
+                        headerNode,
+                        role,
+                        db: json.database || 'unknown',
+                        serverTimeMs: serverTimeMs || null,
+                        timezone,
+                        clockOffsetMs,
+                        latencyMs
+                    });
+                } catch (err) {
+                    results.push({
+                        seq: i,
+                        ok: false,
+                        httpCode: 0,
+                        nodeId: 'ERROR',
+                        workerNode: 'OFFLINE',
+                        role: 'ERROR',
+                        error: err.message,
+                        latencyMs: Date.now() - t0
+                    });
+                }
+            }
+
+            const nodeOffsets = {};
+            results.forEach(r => {
+                if (r.ok && r.clockOffsetMs !== null) {
+                    if (!nodeOffsets[r.nodeId]) nodeOffsets[r.nodeId] = [];
+                    nodeOffsets[r.nodeId].push(r.clockOffsetMs);
+                }
+            });
+            const avgNodeOffsets = {};
+            const offsetValues = [];
+            Object.entries(nodeOffsets).forEach(([nid, arr]) => {
+                const avg = Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
+                avgNodeOffsets[nid] = avg;
+                offsetValues.push(avg);
+            });
+            const maxSkewMs = offsetValues.length >= 2
+                ? Math.max(...offsetValues) - Math.min(...offsetValues)
+                : 0;
+
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+                success: true,
+                lbIp,
+                totalRequests,
+                distribution,
+                clockSkew: {
+                    maxSkewMs,
+                    nodeOffsets: avgNodeOffsets
+                },
+                results
+            }));
         } catch (e) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ success: false, message: e.message }));
@@ -569,5 +682,6 @@ module.exports = {
     handleRequestMigrationOtp,
     handleConfirmMigrationOtp,
     handleSaveConfig,
-    handleTestClusterNodes
+    handleTestClusterNodes,
+    handleTestLoadBalancer
 };
