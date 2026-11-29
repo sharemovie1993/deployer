@@ -629,11 +629,7 @@ function runClusterDeployment(switchOnly = false) {
 }
 
 function runOtaMobileRelease() {
-    const notes = prompt(
-        'Catatan Rilis OTA Mobile (opsional, untuk riwayat versi di ota.absenta.id):',
-        'Pembaruan stabilitas, CBT, Denah & Safe-Area Mobile'
-    );
-    if (notes === null) return;
+    const notes = 'Pembaruan stabilitas, CBT, Denah & Safe-Area Mobile';
 
     const termOutput = document.getElementById('cluster-terminal-output');
     const termBadge = document.getElementById('cluster-status-badge');
