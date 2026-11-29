@@ -380,6 +380,7 @@ if [ ! -d "`$STAGING_DIR/.git" ]; then
 fi
 
 cd "`$STAGING_DIR"
+PROD_PREV_COMMIT=`$(git -C "$AppDir" rev-parse HEAD 2>/dev/null || echo "")
 git fetch origin main
 git reset --hard origin/main
 STAGING_COMMIT=`$(git rev-parse --short HEAD)
@@ -399,7 +400,7 @@ elif [ ! -d "node_modules" ]; then
     npm install --ignore-scripts --no-audit
 fi
 
-npx prisma generate
+# npm run build sudah menjalankan prisma-generate-with-retry.js secara otomatis (tidak perlu prisma generate 2x)
 npm run build
 
 echo "🔎 Memverifikasi sintaks seluruh hasil build JS (node --check)..."
@@ -417,10 +418,47 @@ if [ "`$BAD_COUNT" -gt 0 ]; then
     exit 1
 fi
 
+rm -f /tmp/absenta_staging_backend_dist.tar.gz /tmp/absenta_staging_frontend_dist.tar.gz
+tar -czf /tmp/absenta_staging_backend_dist.tar.gz -C "`$STAGING_DIR/absenta_backend" dist
+
+# Build Frontend di Staging HANYA jika absenta_frontend berubah atau dist produksi belum ada
+NEEDS_FE_BUILD=0
+if [ ! -f "$AppDir/absenta_frontend/dist/index.html" ]; then
+    NEEDS_FE_BUILD=1
+elif [ -n "`$PROD_PREV_COMMIT" ] && [ "`$PROD_PREV_COMMIT" != "`$(git -C "`$STAGING_DIR" rev-parse HEAD)" ]; then
+    if git -C "`$STAGING_DIR" diff --name-only "`$PROD_PREV_COMMIT" HEAD 2>/dev/null | grep -q '^absenta_frontend/'; then
+        NEEDS_FE_BUILD=1
+    fi
+fi
+
+if [ "`$NEEDS_FE_BUILD" -eq 1 ]; then
+    echo "🌐 Mendeteksi perubahan Frontend — menjalankan build Vite di Staging..."
+    cd "`$STAGING_DIR/absenta_frontend"
+    if [ ! -d "node_modules" ] && [ -d "$AppDir/absenta_frontend/node_modules" ]; then
+        cp -al "$AppDir/absenta_frontend/node_modules" node_modules 2>/dev/null || npm install --ignore-scripts --no-audit
+    elif [ ! -d "node_modules" ]; then
+        npm install --ignore-scripts --no-audit
+    fi
+    npm run build
+    tar -czf /tmp/absenta_staging_frontend_dist.tar.gz -C "`$STAGING_DIR/absenta_frontend" dist
+else
+    echo "⚡ SMART BUILD: Tidak ada perubahan pada absenta_frontend/, melewati build Vite!"
+fi
+
 echo "✅ STAGING GATE LULUS 100% (Commit `$STAGING_COMMIT aman untuk rolling deploy ke produksi)!"
 "@
     Invoke-RemoteBash -TargetIP $DbNode -ScriptContent $StagingGateScript
     Show-Log "✅ Staging Gate di $DbNode LULUS! Lanjut Rolling Deploy ke node produksi..." "Green"
+
+    $LocalBackendDistTar = Join-Path $env:TEMP "absenta_staging_backend_dist.tar.gz"
+    Remove-Item $LocalBackendDistTar -Force -ErrorAction SilentlyContinue
+    if ($WorkerNodesToProvision.Count -gt 1) {
+        Show-Log "📦 Mengambil artifak dist tervalidasi dari Staging ($DbNode) untuk distribusi ke Secondary..." "Cyan"
+        & scp -i "$KeyPath" -o BatchMode=yes -o StrictHostKeyChecking=no -o LogLevel=ERROR "${TargetUser}@${DbNode}:/tmp/absenta_staging_backend_dist.tar.gz" "$LocalBackendDistTar" 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Remove-Item $LocalBackendDistTar -Force -ErrorAction SilentlyContinue
+        }
+    }
 
     foreach ($WorkerIP in $WorkerNodesToProvision) {
         $IsPrimaryNode = ($WorkerIP -eq $DbNode)
@@ -443,6 +481,9 @@ echo "✅ STAGING GATE LULUS 100% (Commit `$STAGING_COMMIT aman untuk rolling de
         $TargetS3Host = if ($IsPrimaryNode) { "127.0.0.1" } else { $DbNode }
 
         Show-Log "Orkestrasi Node [$WorkerIP] -> Role: $($ClusterRole.ToUpper()) | NodeName: $ResolvedNodeName..." "Cyan"
+        if ((-not $IsPrimaryNode) -and (Test-Path $LocalBackendDistTar)) {
+            & scp -i "$KeyPath" -o BatchMode=yes -o StrictHostKeyChecking=no -o LogLevel=ERROR "$LocalBackendDistTar" "${TargetUser}@${WorkerIP}:/tmp/absenta_staging_backend_dist.tar.gz" 2>$null
+        }
 
         $ProvisionWorkerScript = @"
 set -e
@@ -494,25 +535,30 @@ if [ -n '$TuningScriptB64' ] && [ ! -f /etc/sysctl.d/99-absenta-tuning.conf ]; t
     echo '$SudoPass' | sudo -S bash /tmp/setup-tuning-cluster.sh "$ClusterTimezone" "`$TUNING_PROFILE"
     rm -f /tmp/setup-tuning-cluster.sh
 else
-    # Pastikan Zona Waktu & NTP (Chrony/Timesyncd) selalu sinkron dengan SSOT Cluster
-    echo '$SudoPass' | sudo -S timedatectl set-timezone "$ClusterTimezone" 2>/dev/null || echo '$SudoPass' | sudo -S ln -sf "/usr/share/zoneinfo/$ClusterTimezone" /etc/localtime || true
+    # Idempoten Zona Waktu & NTP: hanya ubah/restart jika belum sesuai agar NTPSynchronized tidak ter-reset
+    CUR_TZ=`$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || echo "")
+    if [ "`$CUR_TZ" != "$ClusterTimezone" ]; then
+        echo '$SudoPass' | sudo -S timedatectl set-timezone "$ClusterTimezone" 2>/dev/null || echo '$SudoPass' | sudo -S ln -sf "/usr/share/zoneinfo/$ClusterTimezone" /etc/localtime || true
+    fi
     if ! command -v chronyc >/dev/null 2>&1; then
         echo '$SudoPass' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 install -y chrony >/dev/null 2>&1 || true
     fi
     if command -v chronyc >/dev/null 2>&1; then
-        echo '$SudoPass' | sudo -S mkdir -p /etc/chrony/conf.d
-        cat << 'CHRONY_EOF' | sudo tee /etc/chrony/conf.d/99-absenta-ntp.conf >/dev/null
+        if [ ! -f /etc/chrony/conf.d/99-absenta-ntp.conf ] || (! systemctl is-active --quiet chrony 2>/dev/null && ! systemctl is-active --quiet chronyd 2>/dev/null); then
+            echo '$SudoPass' | sudo -S mkdir -p /etc/chrony/conf.d
+            cat << 'CHRONY_EOF' | sudo tee /etc/chrony/conf.d/99-absenta-ntp.conf >/dev/null
 pool id.pool.ntp.org iburst
 pool pool.ntp.org iburst
 makestep 1.0 3
 rtcsync
 CHRONY_EOF
-        echo '$SudoPass' | sudo -S systemctl disable --now systemd-timesyncd 2>/dev/null || true
-        echo '$SudoPass' | sudo -S systemctl enable chrony 2>/dev/null || echo '$SudoPass' | sudo -S systemctl enable chronyd 2>/dev/null || true
-        echo '$SudoPass' | sudo -S systemctl restart chrony 2>/dev/null || echo '$SudoPass' | sudo -S systemctl restart chronyd 2>/dev/null || true
-        echo '$SudoPass' | sudo -S chronyc -a makestep >/dev/null 2>&1 || true
+            echo '$SudoPass' | sudo -S systemctl disable --now systemd-timesyncd 2>/dev/null || true
+            echo '$SudoPass' | sudo -S systemctl enable chrony 2>/dev/null || echo '$SudoPass' | sudo -S systemctl enable chronyd 2>/dev/null || true
+            echo '$SudoPass' | sudo -S systemctl restart chrony 2>/dev/null || echo '$SudoPass' | sudo -S systemctl restart chronyd 2>/dev/null || true
+            echo '$SudoPass' | sudo -S chronyc -a makestep >/dev/null 2>&1 || true
+        fi
     else
-        echo '$SudoPass' | sudo -S systemctl enable --now systemd-timesyncd 2>/dev/null || true
+        systemctl is-active --quiet systemd-timesyncd 2>/dev/null || echo '$SudoPass' | sudo -S systemctl enable --now systemd-timesyncd 2>/dev/null || true
         echo '$SudoPass' | sudo -S timedatectl set-ntp true 2>/dev/null || true
     fi
     NTP_SYNC=`$(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo "unknown")
@@ -550,9 +596,8 @@ fi
 git fetch origin main
 git reset --hard origin/main
 
-# Self-Healing Ownership: normalisasi kepemilikan file milik root (sisa sudo / proses lama)
-# agar tidak memblokir proses build (mis. Vite gagal rmdir 'dist' karena EACCES)
-echo '$SudoPass' | sudo -S find "$AppDir" -not -path '*/node_modules/*' -exec chown ${TargetUser}:${TargetUser} {} + 2>/dev/null || true
+# Self-Healing Ownership (hanya ubah file yang memang bukan milik $TargetUser)
+echo '$SudoPass' | sudo -S find "$AppDir" -not -path '*/node_modules/*' ! -user ${TargetUser} -exec chown ${TargetUser}:${TargetUser} {} + 2>/dev/null || true
 
 # Tulis Master .env dari Primary Node
 mkdir -p absenta_backend absenta_frontend
@@ -633,7 +678,6 @@ if [ -d "${AppDir}-staging/absenta_backend" ]; then
     cp -f absenta_backend/.env "${AppDir}-staging/absenta_backend/.env" 2>/dev/null || true
 fi
 
-echo "Mem-build Backend di Node $WorkerIP..."
 cd "$AppDir/absenta_backend"
 if [ ! -d "node_modules" ]; then
     node -e '
@@ -655,36 +699,64 @@ if [ ! -d "node_modules" ]; then
     npm install zod@3.23.8 --save-exact --ignore-scripts --no-audit || true
     npm rebuild bcrypt 2>/dev/null || true
 fi
-npx prisma generate
-npm run build
 
-echo "🔎 Memverifikasi sintaks dist sebelum PM2 reload [$WorkerIP]..."
-NODE_CHK_FAIL=0
-while IFS= read -r -d '' jsfile; do
-    if ! node --check "`$jsfile" 2>/tmp/node_chk.err; then
-        echo "❌ SYNTAX ERROR di `$jsfile:"
-        cat /tmp/node_chk.err
-        NODE_CHK_FAIL=1
+PRISMA_CHANGED=0
+if [ ! -d "node_modules/.prisma/client" ]; then
+    PRISMA_CHANGED=1
+elif [ -n "`$PREV_COMMIT" ] && [ "`$PREV_COMMIT" != "`$(git -C "$AppDir" rev-parse HEAD)" ]; then
+    if git -C "$AppDir" diff --name-only "`$PREV_COMMIT" HEAD 2>/dev/null | grep -q '^absenta_backend/prisma/'; then
+        PRISMA_CHANGED=1
     fi
-done < <(find dist -name '*.js' -print0)
+fi
 
-if [ "`$NODE_CHK_FAIL" -eq 1 ]; then
-    echo "❌ Build tidak valid di $WorkerIP! Melakukan auto-rollback sebelum reload PM2..."
-    cd "$AppDir"
-    [ -n "`$PREV_COMMIT" ] && git reset --hard "`$PREV_COMMIT" 2>/dev/null || true
-    if [ -d "absenta_backend/dist.bak" ]; then
-        rm -rf absenta_backend/dist && mv absenta_backend/dist.bak absenta_backend/dist
+if [ -f /tmp/absenta_staging_backend_dist.tar.gz ]; then
+    echo "⚡ Menggunakan artifak Backend dist tervalidasi dari Staging Gate (Zero Re-Compile)..."
+    if [ "`$PRISMA_CHANGED" -eq 1 ]; then
+        npx prisma generate
     fi
-    exit 1
+    rm -rf dist
+    tar -xzf /tmp/absenta_staging_backend_dist.tar.gz -C "$AppDir/absenta_backend"
+    rm -f /tmp/absenta_staging_backend_dist.tar.gz
+else
+    echo "Mem-build Backend di Node $WorkerIP..."
+    npm run build
+    echo "🔎 Memverifikasi sintaks dist sebelum PM2 reload [$WorkerIP]..."
+    NODE_CHK_FAIL=0
+    while IFS= read -r -d '' jsfile; do
+        if ! node --check "`$jsfile" 2>/tmp/node_chk.err; then
+            echo "❌ SYNTAX ERROR di `$jsfile:"
+            cat /tmp/node_chk.err
+            NODE_CHK_FAIL=1
+        fi
+    done < <(find dist -name '*.js' -print0)
+
+    if [ "`$NODE_CHK_FAIL" -eq 1 ]; then
+        echo "❌ Build tidak valid di $WorkerIP! Melakukan auto-rollback sebelum reload PM2..."
+        cd "$AppDir"
+        [ -n "`$PREV_COMMIT" ] && git reset --hard "`$PREV_COMMIT" 2>/dev/null || true
+        if [ -d "absenta_backend/dist.bak" ]; then
+            rm -rf absenta_backend/dist && mv absenta_backend/dist.bak absenta_backend/dist
+        fi
+        exit 1
+    fi
 fi
 
 if [ "$ClusterRole" = "primary" ]; then
-    echo "Mem-build Frontend Web di Primary Node ($WorkerIP)..."
     cd "$AppDir/absenta_frontend"
-    if [ ! -d "node_modules" ]; then
-        npm install --ignore-scripts --no-audit
+    if [ -f /tmp/absenta_staging_frontend_dist.tar.gz ]; then
+        echo "⚡ Menggunakan artifak Frontend dist dari Staging Gate..."
+        rm -rf dist
+        tar -xzf /tmp/absenta_staging_frontend_dist.tar.gz -C "$AppDir/absenta_frontend"
+        rm -f /tmp/absenta_staging_frontend_dist.tar.gz
+    elif [ -f "$AppDir/absenta_frontend/dist/index.html" ] && { [ -z "`$PREV_COMMIT" ] || ! git -C "$AppDir" diff --name-only "`$PREV_COMMIT" HEAD 2>/dev/null | grep -q '^absenta_frontend/'; }; then
+        echo "⚡ SMART BUILD: Tidak ada perubahan pada absenta_frontend/, mempertahankan dist eksisting!"
+    else
+        echo "Mem-build Frontend Web di Primary Node ($WorkerIP)..."
+        if [ ! -d "node_modules" ]; then
+            npm install --ignore-scripts --no-audit
+        fi
+        NODE_OPTIONS="--max-old-space-size=4096" npm run build
     fi
-    NODE_OPTIONS="--max-old-space-size=4096" npm run build
     cd "$AppDir"
     pm2 startOrReload ecosystem.config.js --update-env
 else
@@ -695,6 +767,10 @@ else
         pm2 delete absenta-wa-service 2>/dev/null || true
     fi
     pm2 startOrReload ecosystem.config.js --update-env
+fi
+
+# Idempoten PM2 Systemd Startup untuk Primary & Secondary (hanya pasang jika belum aktif)
+if ! systemctl is-enabled "pm2-${TargetUser}" >/dev/null 2>&1; then
     echo '$SudoPass' | sudo -S env PATH=`${PATH}:/usr/bin /usr/lib/node_modules/pm2/bin/pm2 startup systemd -u ${TargetUser} --hp /home/${TargetUser} 2>/dev/null || \
     echo '$SudoPass' | sudo -S env PATH=`${PATH}:/usr/local/bin pm2 startup systemd -u ${TargetUser} --hp /home/${TargetUser} 2>/dev/null || true
 fi
