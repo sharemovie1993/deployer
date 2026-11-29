@@ -202,6 +202,27 @@ function runQuickUpdatePreset(presetId) {
     const p = (window.globalPresets || []).find(item => item.id === presetId);
     if (!p) return;
 
+    const clusterNodes = String(p.clusterApiNodes || '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+    if (clusterNodes.length > 1) {
+        const proceed = confirm(
+            `⚠️ PERINGATAN MULTI-NODE CLUSTER (${clusterNodes.length} Node)\n\n` +
+            `Preset "${p.name || p.vpsIp}" terhubung ke cluster: ${clusterNodes.join(', ')}.\n` +
+            `Quick Update hanya mengupdate Primary (${p.vpsIp}) dan TIDAK mengupdate node Secondary (${clusterNodes.filter(ip => ip !== p.vpsIp).join(', ')}).\n\n` +
+            `• Untuk update kode rutin multi-node, gunakan tab "Cluster" -> tombol "🚀 2B" (aman dengan Staging Gate & Rolling Health Gate).\n` +
+            `• Gunakan Quick Update hanya jika Anda sengaja ingin menjalankan "prisma db push / seed" di Primary, lalu SEGERA jalankan 2B setelahnya.\n\n` +
+            `Tetap lanjutkan Quick Update ke Primary saja?`
+        );
+        if (!proceed) {
+            if (typeof switchTab === 'function') {
+                switchTab('cluster');
+            }
+            return;
+        }
+    }
+
     window.activePresetId = presetId;
     window.quickUpdateRawLogs = [];
     window.isUserScrolledUp = false;
