@@ -380,8 +380,8 @@ if [ ! -d "`$STAGING_DIR/.git" ]; then
 fi
 
 cd "`$STAGING_DIR"
-# Self-healing ownership: jika ada sisa file/dist milik root dari build manual sebelumnya, kembalikan ke $TargetUser
-if find "`$STAGING_DIR" -maxdepth 4 \( -path "*/dist*" -o -path "*/node_modules*" -o -maxdepth 2 \) ! -user "${TargetUser}" -print -quit 2>/dev/null | grep -q .; then
+# Self-healing ownership: pindai semua kedalaman (skip node_modules agar <50ms) untuk mencegah EACCES saat build
+if find "`$STAGING_DIR" \( -path '*/node_modules' -prune \) -o \( ! -user "${TargetUser}" -print -quit \) 2>/dev/null | grep -q .; then
     echo "🔧 Memperbaiki kepemilikan file staging agar tidak EACCES saat build..."
     echo '$SudoPass' | sudo -S chown -R ${TargetUser}:${TargetUser} "`$STAGING_DIR"
 fi
@@ -441,6 +441,7 @@ if [ "`$NEEDS_FE_BUILD" -eq 1 ]; then
     cd "`$STAGING_DIR/absenta_frontend"
     if [ ! -d "node_modules" ] && [ -d "$AppDir/absenta_frontend/node_modules" ]; then
         cp -al "$AppDir/absenta_frontend/node_modules" node_modules 2>/dev/null || npm install --ignore-scripts --no-audit
+        rm -rf node_modules/.vite 2>/dev/null || true
     elif [ ! -d "node_modules" ]; then
         npm install --ignore-scripts --no-audit
     fi
