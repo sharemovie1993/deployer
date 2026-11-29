@@ -380,6 +380,11 @@ if [ ! -d "`$STAGING_DIR/.git" ]; then
 fi
 
 cd "`$STAGING_DIR"
+# Self-healing ownership: jika ada sisa file/dist milik root dari build manual sebelumnya, kembalikan ke $TargetUser
+if find "`$STAGING_DIR" -maxdepth 4 \( -path "*/dist*" -o -path "*/node_modules*" -o -maxdepth 2 \) ! -user "${TargetUser}" -print -quit 2>/dev/null | grep -q .; then
+    echo "🔧 Memperbaiki kepemilikan file staging agar tidak EACCES saat build..."
+    echo '$SudoPass' | sudo -S chown -R ${TargetUser}:${TargetUser} "`$STAGING_DIR"
+fi
 PROD_PREV_COMMIT=`$(git -C "$AppDir" rev-parse HEAD 2>/dev/null || echo "")
 git fetch origin main
 git reset --hard origin/main
