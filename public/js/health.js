@@ -346,8 +346,9 @@ function patchClusterDetailCard(node) {
     const gitObj = res ? (res.git || {}) : {};
     if (refs.git) {
         if (gitObj.hash) {
+            const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
             const shortMsg = gitObj.subject ? ` — ${gitObj.subject}` : '';
-            refs.git.innerHTML = `<span style="color:#a78bfa;">${escapeHtml(gitObj.hash)}</span>${gitObj.rel_time ? ` <span style="color:var(--text-muted); font-weight:500;">(${escapeHtml(gitObj.rel_time)})</span>` : ''}<span style="color:#94a3b8; font-weight:400;">${escapeHtml(shortMsg)}</span>`;
+            refs.git.innerHTML = `<span style="color:#a78bfa;">${esc(gitObj.hash)}</span>${gitObj.rel_time ? ` <span style="color:var(--text-muted); font-weight:500;">(${esc(gitObj.rel_time)})</span>` : ''}<span style="color:#94a3b8; font-weight:400;">${esc(shortMsg)}</span>`;
             refs.git.title = `${gitObj.hash} (${gitObj.rel_time}) ${gitObj.subject || ''}`.trim();
         } else {
             refs.git.textContent = '-';
