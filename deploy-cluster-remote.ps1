@@ -697,6 +697,11 @@ else
     echo "TZ=$ClusterTimezone" >> absenta_backend/.env
 fi
 
+# Pastikan connection_limit & pool_timeout selalu terpasang pada DATABASE_URL
+if grep -q "^DATABASE_URL=" absenta_backend/.env && ! grep -q "connection_limit=" absenta_backend/.env; then
+    sed -i -E '/^DATABASE_URL=/{ /\?/{s/$/\&connection_limit=15\&pool_timeout=20/}; /\?/!{s/$/?connection_limit=15\&pool_timeout=20/} }' absenta_backend/.env
+fi
+
 # Smart Physical-Core & RAM Auto-Sizing untuk PM2_INSTANCES (Mencegah Hyper-Threading Hybrid CPU & OOM)
 LOGICAL_CPUS=`$(nproc 2>/dev/null || echo 4)
 PHYS_CORES=`$(lscpu -p=CORE,SOCKET 2>/dev/null | grep -v '^#' | sort -u | wc -l || echo 0)
@@ -706,6 +711,10 @@ MAX_BY_RAM=`$(( (TOTAL_RAM_MB - 1800) / 900 ))
 if [ "`$MAX_BY_RAM" -lt 2 ]; then MAX_BY_RAM=2; fi
 OPTIMAL_INSTANCES="`$PHYS_CORES"
 if [ "`$MAX_BY_RAM" -lt "`$OPTIMAL_INSTANCES" ]; then OPTIMAL_INSTANCES="`$MAX_BY_RAM"; fi
+# Primary node menjalankan PostgreSQL + Redis + WA + Web, batasi maksimal 2 worker API agar DB tetap lega
+if [ "$ClusterRole" = "primary" ] && [ "`$OPTIMAL_INSTANCES" -gt 2 ]; then
+    OPTIMAL_INSTANCES=2
+fi
 echo "🧠 Smart Worker Sizing [$WorkerIP]: Logical=`$LOGICAL_CPUS | PhysicalCores=`$PHYS_CORES | RAM=`${TOTAL_RAM_MB}MB -> PM2_INSTANCES=`$OPTIMAL_INSTANCES"
 if grep -q "^PM2_INSTANCES=" absenta_backend/.env; then
     sed -i "s|^PM2_INSTANCES=.*|PM2_INSTANCES=\"`$OPTIMAL_INSTANCES\"|g" absenta_backend/.env
@@ -847,6 +856,19 @@ if [ "$ClusterRole" != "wa-only" ]; then
 fi
 
 rm -rf "$AppDir/absenta_backend/dist.bak" "$AppDir/absenta_frontend/dist.bak" 2>/dev/null || true
+
+# Bersihkan proses absenta-api yatim (orphaned) di luar PM2 jlist agar tidak membocorkan koneksi PostgreSQL
+LIVE_PM2_PIDS=`$(pm2 jlist 2>/dev/null | node -e "try{const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.map(p=>p.pid).filter(Boolean).join('|'))}catch{}" 2>/dev/null || echo "")
+if [ -n "`$LIVE_PM2_PIDS" ]; then
+    ORPHAN_PIDS=`$(ps -eo pid,cmd 2>/dev/null | awk '`$2=="absenta-api"{print `$1}' | grep -Ev "^(`$LIVE_PM2_PIDS)$" || true)
+    if [ -n "`$ORPHAN_PIDS" ]; then
+        echo "🧹 Membersihkan proses absenta-api yatim (orphaned): `$ORPHAN_PIDS"
+        kill -TERM `$ORPHAN_PIDS 2>/dev/null || true
+        sleep 2
+        kill -KILL `$ORPHAN_PIDS 2>/dev/null || true
+    fi
+fi
+
 pm2 save
 echo "✅ Node $WorkerIP ($ResolvedNodeName | Role: $ClusterRole) siap dan aktif!"
 "@
