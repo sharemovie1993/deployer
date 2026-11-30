@@ -4,9 +4,19 @@ const os = require('os');
 const { spawn, execSync } = require('child_process');
 
 const ROOT_DIR = path.join(__dirname, '..');
+const safeKeyCache = new Map();
+
+process.on('exit', () => {
+    for (const cachedPath of safeKeyCache.values()) {
+        try {
+            if (fs.existsSync(cachedPath)) fs.unlinkSync(cachedPath);
+        } catch (_) {}
+    }
+});
 
 /**
  * Single Source of Truth for SSH Key File Sanitization & Windows ACL Permissions
+ * Cached per source key path+mtime so Windows never re-spawns PowerShell/icacls on every SSH poll.
  */
 function createSafeKeyFile(rawKeyPath) {
     if (!rawKeyPath) rawKeyPath = 'nginxonly.pem';
@@ -25,6 +35,13 @@ function createSafeKeyFile(rawKeyPath) {
         }
     }
 
+    const stat = fs.statSync(keyPath);
+    const cacheKey = `${path.resolve(keyPath)}:${stat.mtimeMs}`;
+    const cached = safeKeyCache.get(cacheKey);
+    if (cached && fs.existsSync(cached)) {
+        return cached;
+    }
+
     const randSuffix = Math.random().toString(36).substring(2, 8);
     const safeKeyPath = path.join(os.tmpdir(), `agy_key_${Date.now()}_${randSuffix}.pem`);
 
@@ -32,25 +49,29 @@ function createSafeKeyFile(rawKeyPath) {
     const content = fs.readFileSync(keyPath);
     fs.writeFileSync(safeKeyPath, content, { mode: 0o600 });
 
-    // Restrict Windows ACL permissions so OpenSSH does not reject the key
+    // Restrict Windows ACL permissions ONCE using fast icacls (instead of slow PowerShell CLR)
     if (process.platform === 'win32') {
         try {
-            const safeKeyWin = safeKeyPath.replace(/\\/g, '\\\\');
-            const aclCmd = 'powershell -Command "$acl=New-Object System.Security.AccessControl.FileSecurity;$acl.SetAccessRuleProtection($true,$false);$rule=New-Object System.Security.AccessControl.FileSystemAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name,\'FullControl\',\'Allow\');$acl.AddAccessRule($rule);Set-Acl -Path \'' + safeKeyWin + '\' -AclObject $acl"';
-            execSync(aclCmd, { timeout: 5000, stdio: 'ignore' });
+            const winUser = os.userInfo().username;
+            execSync(`icacls "${safeKeyPath}" /inheritance:r /grant:r "${winUser}:(R)"`, { timeout: 3000, stdio: 'ignore', windowsHide: true });
         } catch (e) {
-            /* ignore ACL errors if powershell fails */
+            /* ignore ACL errors */
         }
     }
 
+    safeKeyCache.set(cacheKey, safeKeyPath);
     return safeKeyPath;
 }
 
 /**
- * Safely remove temporary SSH key file
+ * Safely remove temporary SSH key file (no-op for cached keys; cleaned up on process exit)
  */
 function cleanupSafeKey(safeKeyPath) {
-    if (safeKeyPath && typeof safeKeyPath === 'string' && safeKeyPath.includes('agy_key_')) {
+    if (!safeKeyPath || typeof safeKeyPath !== 'string') return;
+    for (const cachedPath of safeKeyCache.values()) {
+        if (cachedPath === safeKeyPath) return;
+    }
+    if (safeKeyPath.includes('agy_key_')) {
         try {
             if (fs.existsSync(safeKeyPath)) {
                 fs.unlinkSync(safeKeyPath);

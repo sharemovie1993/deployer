@@ -531,7 +531,7 @@ function startHealthAutoRefresh() {
     stopHealthAutoRefresh();
     updateHealthAutoRefreshBtn();
     if (isHealthAutoRefreshEnabled) {
-        const intervalMs = clusterDetailMode ? 5000 : 15000;
+        const intervalMs = clusterDetailMode ? 3000 : 15000;
         healthAutoRefreshInterval = setInterval(() => {
             if (document.hidden || isHealthRefreshing) return;
             const healthContainer = document.getElementById('health-view-container');
