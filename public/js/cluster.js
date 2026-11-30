@@ -181,27 +181,58 @@ function renderClusterAssistantUI() {
     const lbIp = document.getElementById('cluster-lb-node')?.value.trim() || primaryIp;
     const nodes = parseApiNodeList();
 
-    // 1. Render Visual Node Chips
+    // 1. Render Adaptive Visual Node Grid (skalabel untuk 4 hingga 20+ node)
     if (chipsContainer) {
         if (nodes.length === 0) {
+            chipsContainer.style.display = 'block';
             chipsContainer.innerHTML = '<span style="font-size: 11.5px; color: #f87171;">⚠️ Belum ada IP Node yang dimasukkan.</span>';
         } else {
-            chipsContainer.innerHTML = nodes.map((ip, idx) => {
+            const isCompact = nodes.length >= 8;
+            const secCount = nodes.filter(ip => ip !== primaryIp && isValidIpv4(ip)).length;
+            chipsContainer.style.display = 'grid';
+            chipsContainer.style.gridTemplateColumns = `repeat(auto-fill, minmax(${isCompact ? '148px' : '175px'}, 1fr))`;
+            chipsContainer.style.gap = '8px';
+
+            const summaryBar = `
+                <div style="grid-column:1/-1; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; padding:5px 10px; border-radius:8px; background:rgba(255,255,255,0.035); border:1px solid rgba(255,255,255,0.08); font-size:11px;">
+                    <span style="color:#e2e8f0; font-weight:700;">🖧 Topologi Target Cluster (${nodes.length} Node)</span>
+                    <span style="color:#94a3b8; font-family:monospace;">👑 1 Primary • ⚡ ${secCount} Worker${isCompact ? ' • Mode Padat' : ''}</span>
+                </div>
+            `;
+
+            const cardsHtml = nodes.map((ip, idx) => {
                 const isPrimary = ip === primaryIp;
                 const valid = isValidIpv4(ip);
+                const safeIp = ip.replace(/\./g, '_');
                 if (!valid) {
-                    return `<span style="background: rgba(239,68,68,0.2); border: 1px solid #ef4444; color: #fca5a5; padding: 5px 10px; border-radius: 8px; font-size: 11.5px; font-weight: 600;">❌ IP Tidak Valid: ${ip}</span>`;
+                    return `
+                        <div style="background:rgba(239,68,68,0.16); border:1px solid #ef4444; border-radius:9px; padding:7px 9px; font-size:11px;">
+                            <div style="color:#fca5a5; font-weight:700;">❌ IP Tidak Valid</div>
+                            <div style="font-family:monospace; color:#fff; margin-top:2px;">${ip}</div>
+                        </div>`;
                 }
-                if (isPrimary) {
-                    return `<span style="background: rgba(16,185,129,0.18); border: 1px solid rgba(16,185,129,0.45); color: #34d399; padding: 5px 11px; border-radius: 8px; font-size: 11.5px; font-weight: 700;">👑 Node ${idx + 1}: ${ip} (Primary Edge + State + API)</span>`;
-                }
+                const borderCol = isPrimary ? 'rgba(16,185,129,0.45)' : 'rgba(56,189,248,0.38)';
+                const bgCol = isPrimary ? 'rgba(16,185,129,0.12)' : 'rgba(56,189,248,0.10)';
+                const roleBadge = isPrimary
+                    ? '<span style="color:#34d399; font-weight:800; font-size:9.5px;">👑 PRIMARY</span>'
+                    : `<span style="color:#38bdf8; font-weight:800; font-size:9.5px;">⚡ WORKER #${idx + 1}</span>`;
+                const delBtn = isPrimary
+                    ? '<span style="font-size:9px; color:#34d399; opacity:0.8;">Hub</span>'
+                    : `<button type="button" onclick="removeSecondaryWorkerIpUI('${ip}')" style="background:rgba(239,68,68,0.22); border:none; color:#fca5a5; border-radius:4px; padding:0 5px; cursor:pointer; font-size:10px; line-height:1.4;" title="Hapus Node ${ip}">✕</button>`;
+
                 return `
-                    <span style="background: rgba(56,189,248,0.16); border: 1px solid rgba(56,189,248,0.45); color: #38bdf8; padding: 5px 11px; border-radius: 8px; font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px;">
-                        ⚡ Node ${idx + 1}: ${ip} (Secondary API Worker)
-                        <button type="button" onclick="removeSecondaryWorkerIpUI('${ip}')" style="background: rgba(239,68,68,0.25); border: none; color: #fca5a5; border-radius: 4px; padding: 0 5px; cursor: pointer; font-size: 11px;" title="Hapus Node ${ip}">✕</button>
-                    </span>
+                    <div id="cluster-node-card-${safeIp}" style="background:${bgCol}; border:1px solid ${borderCol}; border-radius:9px; padding:${isCompact ? '6px 8px' : '7px 10px'}; display:flex; flex-direction:column; gap:3px; transition:all 0.2s ease;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
+                            ${roleBadge}
+                            ${delBtn}
+                        </div>
+                        <div style="font-family:monospace; font-size:${isCompact ? '11.5px' : '12.5px'}; font-weight:800; color:#fff;">${ip}</div>
+                        <div id="cluster-node-badge-${safeIp}" style="font-size:9.5px; color:#94a3b8; font-weight:600;">⏸️ Siap Deploy</div>
+                    </div>
                 `;
             }).join('');
+
+            chipsContainer.innerHTML = summaryBar + cardsHtml;
         }
     }
 
@@ -246,9 +277,9 @@ function renderClusterAssistantUI() {
         `;
     } else {
         assistantBox.innerHTML = `
-            🤖 <strong>Analisis Asisten — Mode Multi-Node Cluster Aktif (${nodes.length} Server: 1 Primary + ${secondaryNodes.length} Secondary [${secondaryNodes.join(', ')}]):</strong><br>
-            • <strong>Langkah 1:</strong> Klik <strong>"🔍 1. Tes Koneksi SSH Seluruh Node"</strong> untuk memastikan SSH Key sudah terhubung ke <code>${secondaryNodes.join(', ')}</code>.<br>
-            • <strong>Langkah 2:</strong> Jika <code>${secondaryNodes.join(', ')}</code> adalah <strong>VM Linux baru/fresh</strong>, klik <strong>"🚀 2B. Provisioning Penuh &amp; Sync Zero-Touch .env"</strong>. Jika sudah ter-install dan hanya ingin mengalihkan trafik Load Balancer dalam 3 detik, klik <strong>"⚡ 2A. Update Saklar Load Balancer Saja"</strong>.
+            🤖 <strong>Analisis Asisten — Mode Multi-Node Cluster Aktif (${nodes.length} Server: 1 Primary + ${secondaryNodes.length} Secondary):</strong><br>
+            • <strong>Langkah 1:</strong> Klik <strong>"🔍 1A. Tes Koneksi SSH Seluruh Node"</strong> untuk memastikan SSH Key terhubung ke seluruh ${secondaryNodes.length} worker.<br>
+            • <strong>Langkah 2:</strong> Untuk VM baru atau update kode terbaru, klik <strong>"🚀 2B. Provisioning Penuh &amp; Sync Zero-Touch .env"</strong>. Untuk ubah rute Load Balancer saja dalam 3 detik, klik <strong>"⚡ 2A. Update Saklar Load Balancer Saja"</strong>.
         `;
     }
 }
@@ -270,8 +301,38 @@ function getClusterKeyPath() {
     return choice;
 }
 
+function setClusterNodeBadge(ip, state, text) {
+    if (!ip) return;
+    const safeIp = ip.replace(/\./g, '_');
+    const badge = document.getElementById(`cluster-node-badge-${safeIp}`);
+    const card = document.getElementById(`cluster-node-card-${safeIp}`);
+    if (!badge) return;
+    if (state === 'active') {
+        badge.textContent = text || '🔄 Memproses...';
+        badge.style.color = '#38bdf8';
+        if (card) card.style.boxShadow = '0 0 12px rgba(56,189,248,0.28)';
+    } else if (state === 'done') {
+        badge.textContent = text || '✅ Selesai';
+        badge.style.color = '#34d399';
+        if (card) card.style.boxShadow = 'none';
+    } else if (state === 'error') {
+        badge.textContent = text || '❌ Gagal';
+        badge.style.color = '#f87171';
+        if (card) card.style.boxShadow = '0 0 12px rgba(239,68,68,0.3)';
+    } else {
+        badge.textContent = text || '⏸️ Siap Deploy';
+        badge.style.color = '#94a3b8';
+        if (card) card.style.boxShadow = 'none';
+    }
+}
+
+function resetClusterNodeBadges() {
+    parseApiNodeList().forEach((ip) => setClusterNodeBadge(ip, 'idle', '⏸️ Siap Deploy'));
+}
+
 // ── VISUAL 5-PHASE PROGRESS TRACKER HELPERS ─────────────────────────────────
 function resetClusterPhaseTracker(switchOnly = false) {
+    resetClusterNodeBadges();
     if (clusterTimerInterval) clearInterval(clusterTimerInterval);
     clusterStartTimeMs = Date.now();
     const timerEl = document.getElementById('cluster-elapsed-timer');
@@ -515,7 +576,18 @@ function runClusterDeployment(switchOnly = false) {
         // Deteksi IP node aktif dari baris log (mis. 10.10.10.116..119)
         const ipMatch = line.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
         if (ipMatch) {
-            currentNodeIp = ipMatch[0];
+            const matchedIp = ipMatch[0];
+            if (currentNodeIp && currentNodeIp !== matchedIp && (line.includes('PROVISIONING WORKER') || line.includes('FASE 3'))) {
+                setClusterNodeBadge(currentNodeIp, 'done', '✅ Selesai');
+            }
+            currentNodeIp = matchedIp;
+            if (line.includes('❌') || line.includes('GAGAL') || line.includes('TerminatingError')) {
+                setClusterNodeBadge(matchedIp, 'error', '❌ Gagal');
+            } else if (line.includes('✅') || line.includes('ONLINE') || line.includes('LULUS')) {
+                setClusterNodeBadge(matchedIp, 'done', '✅ Aktif');
+            } else {
+                setClusterNodeBadge(matchedIp, 'active', `🔄 Fase ${currentPhase || '1'}`);
+            }
         }
 
         const pMeta = PHASE_META[currentPhase] || PHASE_META['1'];
@@ -593,6 +665,7 @@ function runClusterDeployment(switchOnly = false) {
             }
             markClusterPhaseState(4, 'done');
             markClusterPhaseState(5, 'done');
+            parseApiNodeList().forEach((ip) => setClusterNodeBadge(ip, 'done', '✅ Aktif'));
             setClusterProgressBar(100, '✅ Selesai! Seluruh Node Cluster Aktif & Terverifikasi.');
             appendLog('✨ Orkestrasi Multi-Node Cluster Selesai Sukses!');
             termBadge.textContent = '🟢 CLUSTER READY';
