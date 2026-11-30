@@ -231,24 +231,24 @@ function buildClusterDetailCard(node) {
         </div>
         <div style="display:grid; grid-template-columns:repeat(2,1fr); gap:6px; font-size:10px; font-family:monospace;">
             <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px;">
-                <div style="color:var(--text-muted); font-size:9px;">LOAD 1m</div>
+                <div style="color:var(--text-muted); font-size:9px;">BEBAN CPU (1m)</div>
                 <div class="cd-load" style="color:#34d399; font-weight:800;">-</div>
             </div>
             <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px;">
-                <div style="color:var(--text-muted); font-size:9px;">PM2</div>
+                <div style="color:var(--text-muted); font-size:9px;">WORKER AKTIF</div>
                 <div class="cd-pm2" style="color:#34d399; font-weight:800;">-</div>
             </div>
             <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px; grid-column:${isPrimary ? '' : 'span 2'};">
-                <div class="cd-pg-label" style="color:var(--text-muted); font-size:9px;">${isPrimary ? 'POSTGRES (TOTAL)' : 'DB CONN (NODE)'}</div>
+                <div class="cd-pg-label" style="color:var(--text-muted); font-size:9px;">${isPrimary ? 'DATABASE' : 'JALUR DATABASE'}</div>
                 <div class="cd-pg" style="color:#fff; font-weight:800;">-</div>
             </div>
             ${redisBlock}
             <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px; grid-column:span 2;">
-                <div style="color:var(--text-muted); font-size:9px;">TCP ESTABLISHED (Web / API)</div>
+                <div class="cd-tcp-label" style="color:var(--text-muted); font-size:9px;">${isPrimary ? 'PERANGKAT &amp; LAYANAN AKTIF' : 'TRAFIK DILAYANI NODE INI'}</div>
                 <div class="cd-tcp" style="color:#fff; font-weight:800;">-</div>
             </div>
             <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px; grid-column:span 2;">
-                <div style="color:var(--text-muted); font-size:9px;">GIT COMMIT</div>
+                <div style="color:var(--text-muted); font-size:9px;">VERSI KODE (GIT)</div>
                 <div class="cd-git" style="color:#cbd5e1; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</div>
             </div>
         </div>
@@ -300,12 +300,13 @@ function patchClusterDetailCard(node) {
 
     const loadM1 = res ? (res.load_avg || {}).m1 || 0 : 0;
     const loadCol = loadM1 > 8 ? '#f87171' : loadM1 > 4 ? '#fbbf24' : '#34d399';
-    if (refs.load) { refs.load.textContent = loadM1; refs.load.style.color = loadCol; }
+    const loadStatus = loadM1 > 8 ? 'Berat' : loadM1 > 4 ? 'Padat' : 'Ringan';
+    if (refs.load) { refs.load.textContent = `${loadM1} (${loadStatus})`; refs.load.style.color = loadCol; }
 
     if (refs.pm2) {
         const workerHealthPct = s.workersTotal > 0 ? Math.round((s.workersOnline / s.workersTotal) * 100) : 0;
         const workerCol = workerHealthPct === 100 ? '#34d399' : workerHealthPct > 70 ? '#fbbf24' : '#f87171';
-        refs.pm2.textContent = `${s.workersOnline}/${s.workersTotal}`;
+        refs.pm2.textContent = `${s.workersOnline}/${s.workersTotal} Online`;
         refs.pm2.style.color = workerCol;
     }
 
@@ -319,31 +320,40 @@ function patchClusterDetailCard(node) {
     const isPrimaryCard = node.role === 'primary' || node.isPrimary;
     if (refs.pgLabel) {
         refs.pgLabel.textContent = isPrimaryCard
-            ? (pgbObj.active ? 'POSTGRES / PGBOUNCER' : 'POSTGRES (TOTAL)')
-            : 'DB CONN (NODE)';
+            ? (pgbObj.active ? 'DATABASE (PGBOUNCER)' : 'DATABASE (LANGSUNG)')
+            : 'JALUR DATABASE NODE';
     }
     if (refs.pg) {
         if (isPrimaryCard) {
             const pgPct = pgMaxConn > 0 ? (pgTotalUsed / pgMaxConn) * 100 : 0;
             const pgCol = pgPct >= 85 ? '#f87171' : pgPct >= 65 ? '#fbbf24' : '#34d399';
-            const pgbBadge = pgbObj.active ? ` <span style="color:#34d399; font-size:9px; font-weight:700;">⚡:6432 (${pgbObj.clients || 0} cli)</span>` : '';
+            const pgbBadge = pgbObj.active ? ` <span style="color:#34d399; font-size:9px; font-weight:700;">• ${pgbObj.clients || 0} jalur (:6432)</span>` : '';
             refs.pg.innerHTML = `<span style="color:${pgCol};">${pgTotalUsed}</span><span style="color:var(--text-muted);">/${pgMaxConn}</span>${pgbBadge}`;
         } else {
             const portBadge = pgbObj.db_port === '6432'
-                ? ` <span style="color:#34d399; font-size:9px; font-weight:700;">via :6432</span>`
-                : ` <span style="color:#94a3b8; font-size:9px; font-weight:600;">direct :${pgbObj.db_port || '5432'}</span>`;
-            refs.pg.innerHTML = `<span style="color:#60a5fa;">${pgLocalConns}</span> <span style="color:var(--text-muted); font-weight:500;">conn</span>${portBadge}`;
+                ? ` <span style="color:#34d399; font-size:9px; font-weight:700;">via PgBouncer</span>`
+                : ` <span style="color:#94a3b8; font-size:9px; font-weight:600;">langsung :${pgbObj.db_port || '5432'}</span>`;
+            refs.pg.innerHTML = `<span style="color:#60a5fa;">${pgLocalConns}</span> <span style="color:var(--text-muted); font-weight:500;">koneksi</span> ${portBadge}`;
         }
     }
 
     const redisHit = res ? ((res.redis || {}).hit_pct ?? 100) : 100;
+    const redisClients = res ? (res.redis || {}).clients || 0 : 0;
     const redisCol = redisHit >= 80 ? '#34d399' : redisHit >= 45 ? '#fbbf24' : '#f87171';
-    if (refs.redis) { refs.redis.textContent = `${redisHit}%`; refs.redis.style.color = redisCol; }
+    if (refs.redis) {
+        refs.redis.innerHTML = `${redisHit}%${redisClients ? ` <span style="color:#94a3b8; font-size:9px; font-weight:500;">• ${redisClients} klien</span>` : ''}`;
+        refs.redis.style.color = redisCol;
+    }
 
     const tcpWeb = res ? (res.tcp || {}).web_estab || 0 : 0;
     const tcpApi = res ? (res.tcp || {}).api_estab || 0 : 0;
-    const redisClients = res ? (res.redis || {}).clients || 0 : 0;
-    if (refs.tcp) refs.tcp.textContent = `${tcpWeb} / ${tcpApi}${redisClients ? `  •  ${redisClients} redis-cli` : ''}`;
+    if (refs.tcp) {
+        if (isPrimaryCard) {
+            refs.tcp.innerHTML = `<span style="color:#38bdf8;">${tcpWeb}</span> <span style="color:var(--text-muted); font-weight:500;">perangkat/web</span> • <span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">koneksi API</span>`;
+        } else {
+            refs.tcp.innerHTML = `<span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">koneksi API dilayani node ini</span>`;
+        }
+    }
 
     const gitObj = res ? (res.git || {}) : {};
     if (refs.git) {
