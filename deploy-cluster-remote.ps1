@@ -702,6 +702,25 @@ if grep -q "^DATABASE_URL=" absenta_backend/.env && ! grep -q "connection_limit=
     sed -i -E '/^DATABASE_URL=/{ /\?/{s/$/\&connection_limit=15\&pool_timeout=20/}; /\?/!{s/$/?connection_limit=15\&pool_timeout=20/} }' absenta_backend/.env
 fi
 
+# Kernel network backlog guard (mencegah RX packet drop saat burst trafik antar-node)
+if [ "`$(sysctl -n net.core.netdev_max_backlog 2>/dev/null || echo 0)" -lt 16384 ]; then
+    echo '$SudoPass' | sudo -S sysctl -w net.core.netdev_max_backlog=16384 >/dev/null 2>&1 || true
+    echo "net.core.netdev_max_backlog = 16384" | echo '$SudoPass' | sudo -S tee /etc/sysctl.d/99-absenta-net.conf >/dev/null 2>&1 || true
+fi
+
+# Primary DB max_connections floor guard (>= 450 untuk cluster multi-node)
+if [ "$ClusterRole" = "primary" ]; then
+    PG_TUNING=`$(ls /etc/postgresql/*/main/conf.d/99-absenta-tuning.conf 2>/dev/null | head -n1 || true)
+    if [ -n "`$PG_TUNING" ]; then
+        CUR_MAX=`$(grep -E '^max_connections\s*=' "`$PG_TUNING" | awk -F'=' '{print `$2}' | tr -d ' ' | head -n1 || echo 0)
+        if [ -n "`$CUR_MAX" ] && [ "`$CUR_MAX" -lt 450 ]; then
+            echo "🐘 Menaikkan PostgreSQL max_connections (`$CUR_MAX -> 450) di `$PG_TUNING..."
+            echo '$SudoPass' | sudo -S sed -i -E 's/^max_connections\s*=\s*[0-9]+/max_connections = 450/' "`$PG_TUNING"
+            echo '$SudoPass' | sudo -S systemctl restart postgresql 2>/dev/null || true
+        fi
+    fi
+fi
+
 # Smart Physical-Core & RAM Auto-Sizing untuk PM2_INSTANCES (Mencegah Hyper-Threading Hybrid CPU & OOM)
 LOGICAL_CPUS=`$(nproc 2>/dev/null || echo 4)
 PHYS_CORES=`$(lscpu -p=CORE,SOCKET 2>/dev/null | grep -v '^#' | sort -u | wc -l || echo 0)
@@ -808,6 +827,7 @@ if [ "$ClusterRole" = "primary" ]; then
     fi
     cd "$AppDir"
     pm2 startOrReload ecosystem.config.js --update-env
+    pm2 scale "absenta-api:${BackendPort}" "`$OPTIMAL_INSTANCES" 2>/dev/null || true
 else
     echo "Menjalankan Zero-Downtime PM2 Reload (CLUSTER_NODE_ROLE=$ClusterRole) di Secondary Worker Node ($WorkerIP)..."
     cd "$AppDir"
@@ -816,6 +836,7 @@ else
         pm2 delete absenta-wa-service 2>/dev/null || true
     fi
     pm2 startOrReload ecosystem.config.js --update-env
+    pm2 scale "absenta-api:${BackendPort}" "`$OPTIMAL_INSTANCES" 2>/dev/null || true
 fi
 
 # Idempoten PM2 Systemd Startup untuk Primary & Secondary (hanya pasang jika belum aktif)
