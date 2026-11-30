@@ -237,7 +237,7 @@ function buildClusterDetailCard(node) {
                 <div class="cd-pm2" style="color:#34d399; font-weight:800;">-</div>
             </div>
             <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px; grid-column:${isPrimary ? '' : 'span 2'};">
-                <div style="color:var(--text-muted); font-size:9px;">${isPrimary ? 'POSTGRES (TOTAL)' : 'DB CONN (NODE)'}</div>
+                <div class="cd-pg-label" style="color:var(--text-muted); font-size:9px;">${isPrimary ? 'POSTGRES (TOTAL)' : 'DB CONN (NODE)'}</div>
                 <div class="cd-pg" style="color:#fff; font-weight:800;">-</div>
             </div>
             ${redisBlock}
@@ -258,6 +258,7 @@ function buildClusterDetailCard(node) {
         disk: { ring: q(`#cd-disk-${safeIp} .donut-ring`), pct: q(`#cd-disk-${safeIp} .donut-pct`) },
         load: q('.cd-load'),
         pm2: q('.cd-pm2'),
+        pgLabel: q('.cd-pg-label'),
         pg: q('.cd-pg'),
         redis: q('.cd-redis'),
         tcp: q('.cd-tcp')
@@ -302,19 +303,29 @@ function patchClusterDetailCard(node) {
     }
 
     const pgObj = res ? (res.postgres || {}) : {};
+    const pgbObj = res ? (res.pgbouncer || {}) : {};
     const pgActive = pgObj.active || 0;
     const pgPool = pgObj.idle_pool || 0;
     const pgTotalUsed = pgObj.total_used !== undefined ? pgObj.total_used : (pgActive + pgPool + (pgObj.idle_tx || 0));
     const pgMaxConn = pgObj.max_conn || 450;
     const pgLocalConns = pgObj.local_conns || 0;
     const isPrimaryCard = node.role === 'primary' || node.isPrimary;
+    if (refs.pgLabel) {
+        refs.pgLabel.textContent = isPrimaryCard
+            ? (pgbObj.active ? 'POSTGRES / PGBOUNCER' : 'POSTGRES (TOTAL)')
+            : 'DB CONN (NODE)';
+    }
     if (refs.pg) {
         if (isPrimaryCard) {
             const pgPct = pgMaxConn > 0 ? (pgTotalUsed / pgMaxConn) * 100 : 0;
             const pgCol = pgPct >= 85 ? '#f87171' : pgPct >= 65 ? '#fbbf24' : '#34d399';
-            refs.pg.innerHTML = `<span style="color:${pgCol};">${pgTotalUsed}</span><span style="color:var(--text-muted);">/${pgMaxConn}</span>${pgActive > 0 ? ` <span style="color:#94a3b8; font-weight:500;">(${pgActive} act)</span>` : ''}`;
+            const pgbBadge = pgbObj.active ? ` <span style="color:#34d399; font-size:9px; font-weight:700;">⚡:6432 (${pgbObj.clients || 0} cli)</span>` : '';
+            refs.pg.innerHTML = `<span style="color:${pgCol};">${pgTotalUsed}</span><span style="color:var(--text-muted);">/${pgMaxConn}</span>${pgbBadge}`;
         } else {
-            refs.pg.innerHTML = `<span style="color:#60a5fa;">${pgLocalConns}</span> <span style="color:var(--text-muted); font-weight:500;">conn</span>`;
+            const portBadge = pgbObj.db_port === '6432'
+                ? ` <span style="color:#34d399; font-size:9px; font-weight:700;">via :6432</span>`
+                : ` <span style="color:#94a3b8; font-size:9px; font-weight:600;">direct :${pgbObj.db_port || '5432'}</span>`;
+            refs.pg.innerHTML = `<span style="color:#60a5fa;">${pgLocalConns}</span> <span style="color:var(--text-muted); font-weight:500;">conn</span>${portBadge}`;
         }
     }
 

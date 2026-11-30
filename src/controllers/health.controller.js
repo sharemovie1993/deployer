@@ -87,6 +87,11 @@ function handleServerHealth(req, res, parsedUrl) {
         'PG_OUT=$( ( [ -n "$ENV_DB" ] && psql "$ENV_DB" -At -F"," -c "$PG_SQL" 2>/dev/null ) || sudo -n -u postgres psql -At -F"," -c "$PG_SQL" 2>/dev/null || echo "0,0,0,0,450" )',
         'LOCAL_DB_CONNS=$(ss -Htn state established "( dport = :5432 or dport = :6432 )" 2>/dev/null | wc -l)',
         'echo "${PG_OUT},${LOCAL_DB_CONNS:-0}"',
+        'echo "=== PGB_INFO ==="',
+        'ENV_DB_PORT=$(echo "$ENV_DB" | sed -nE "s|.*:([0-9]+)/.*|\\1|p")',
+        'PGB_ACT=0; if systemctl is-active --quiet pgbouncer 2>/dev/null; then PGB_ACT=1; fi',
+        'PGB_CLI=$(ss -Htn state established "( sport = :6432 )" 2>/dev/null | wc -l)',
+        'echo "${PGB_ACT}|${PGB_CLI:-0}|${ENV_DB_PORT:-5432}"',
         'echo "=== TCP_INFO ==="',
         'echo "$(ss -Htn state established "( sport = :${B_PORT} or dport = :${B_PORT} )" 2>/dev/null | wc -l),$(ss -Htn state established "( sport = :80 or sport = :443 or sport = :${F_PORT} )" 2>/dev/null | wc -l)"',
         'echo "=== ZOMBIE_NODE_INFO ==="',
@@ -240,6 +245,16 @@ function handleServerHealth(req, res, parsedUrl) {
             }
         }
 
+        let pgbSummary = { active: false, clients: 0, db_port: '5432' };
+        const pgbMatch = stdout.match(/=== PGB_INFO ===\s*(\d+)\|(\d+)\|(\d+)/);
+        if (pgbMatch) {
+            pgbSummary = {
+                active: pgbMatch[1] === '1',
+                clients: parseInt(pgbMatch[2], 10) || 0,
+                db_port: pgbMatch[3] || '5432'
+            };
+        }
+
         let tcpSummary = { api_estab: 0, web_estab: 0 };
         const tcpMatch = stdout.match(/=== TCP_INFO ===\s*(\d+),(\d+)/);
         if (tcpMatch) {
@@ -286,6 +301,7 @@ function handleServerHealth(req, res, parsedUrl) {
             load_avg: loadAvg,
             redis: redisSummary,
             postgres: pgSummary,
+            pgbouncer: pgbSummary,
             tcp: tcpSummary,
             zombies: zombieSummary,
             clock: clockSummary,
