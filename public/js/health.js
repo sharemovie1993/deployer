@@ -512,15 +512,24 @@ function patchClusterDetailCard(node) {
     }
     const netRate = clusterNetRates[node.ip];
     const fmtMbps = (v) => v >= 10 ? v.toFixed(0) : v.toFixed(1);
-    const netTxt = netRate ? ` • <span style="color:#fbbf24;">↓${fmtMbps(netRate.rxMbps)} ↑${fmtMbps(netRate.txMbps)}M</span>` : '';
+    const bwEl = document.getElementById(isPrimaryCard ? 'cable-primary-bw' : `cable-bw-${safeIp}`);
+    if (bwEl) {
+        if (netRate) {
+            bwEl.textContent = `↓${fmtMbps(netRate.rxMbps)} ↑${fmtMbps(netRate.txMbps)}M`;
+            bwEl.style.opacity = '1';
+        } else {
+            bwEl.textContent = '•';
+            bwEl.style.opacity = '0.4';
+        }
+    }
 
     const tcpWeb = res ? (res.tcp || {}).web_estab || 0 : 0;
     const tcpApi = res ? (res.tcp || {}).api_estab || 0 : 0;
     if (refs.tcp) {
         if (isPrimaryCard) {
-            refs.tcp.innerHTML = `<span style="color:#38bdf8;">${tcpWeb}</span> <span style="color:var(--text-muted); font-weight:500;">web</span> • <span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">API</span>${netTxt}`;
+            refs.tcp.innerHTML = `<span style="color:#38bdf8;">${tcpWeb}</span> <span style="color:var(--text-muted); font-weight:500;">web</span> • <span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">API</span>`;
         } else {
-            refs.tcp.innerHTML = `<span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">API</span>${netTxt}`;
+            refs.tcp.innerHTML = `<span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">koneksi API</span>`;
         }
     }
 
@@ -612,25 +621,28 @@ function ensureClusterDetailGrid(nodes) {
         primaryWrap.appendChild(pRefs.root);
         grid.appendChild(primaryWrap);
 
-        // 2. Glowing Fiber-Optic Cable Veins (SVG)
+        // 2. Glowing Fiber-Optic Cable Veins (SVG) with Mbps Junction Badges
         if (secondaryNodes.length > 0) {
             const svgWrap = document.createElement('div');
-            svgWrap.style.cssText = 'width:100%; height:52px; overflow:visible; pointer-events:none;';
+            svgWrap.style.cssText = 'position:relative; width:100%; height:64px; overflow:visible; pointer-events:none;';
             const nSec = secondaryNodes.length;
             const colsPerRow = nSec <= 5 ? nSec : Math.min(5, Math.ceil(nSec / 2));
             let pathsHtml = '';
+            let badgesHtml = `<div id="cable-primary-bw" style="position:absolute; left:50%; top:2px; transform:translateX(-50%); background:#0f172a; border:1px solid rgba(52,211,153,0.45); color:#34d399; font-size:9.5px; font-weight:800; font-family:monospace; padding:1px 6px; border-radius:99px; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.5);">•</div>`;
             secondaryNodes.slice(0, colsPerRow).forEach((secNode, idx) => {
                 const secSafeIp = secNode.ip.replace(/\./g, '_');
-                const targetX = Math.round(((idx + 0.5) / colsPerRow) * 1000);
-                const d = `M 500 0 C 500 28, ${targetX} 24, ${targetX} 52`;
+                const pctX = ((idx + 0.5) / colsPerRow) * 100;
+                const targetX = Math.round(pctX * 10);
+                const d = `M 500 0 C 500 32, ${targetX} 28, ${targetX} 64`;
                 pathsHtml += `
                     <path id="cable-base-${secSafeIp}" d="${d}" fill="none" stroke="rgba(56,189,248,0.22)" stroke-width="3" />
                     <path id="cable-pulse-${secSafeIp}" d="${d}" fill="none" stroke="url(#cableGrad)" stroke-width="2.2" stroke-dasharray="10 22" class="cluster-cable-pulse" filter="url(#cableGlow)" />
-                    <circle id="cable-dot-${secSafeIp}" cx="${targetX}" cy="50" r="3.5" fill="#38bdf8" filter="url(#cableGlow)" />
+                    <circle id="cable-dot-${secSafeIp}" cx="${targetX}" cy="61" r="3.5" fill="#38bdf8" filter="url(#cableGlow)" />
                 `;
+                badgesHtml += `<div id="cable-bw-${secSafeIp}" style="position:absolute; left:${pctX.toFixed(2)}%; bottom:6px; transform:translateX(-50%); background:#0f172a; border:1px solid rgba(56,189,248,0.45); color:#fbbf24; font-size:9px; font-weight:800; font-family:monospace; padding:1px 6px; border-radius:99px; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.55);">•</div>`;
             });
             svgWrap.innerHTML = `
-                <svg viewBox="0 0 1000 52" preserveAspectRatio="none" style="width:100%; height:52px; display:block;">
+                <svg viewBox="0 0 1000 64" preserveAspectRatio="none" style="width:100%; height:64px; display:block;">
                     <defs>
                         <linearGradient id="cableGrad" x1="0%" y1="0%" x2="0%" y2="100%">
                             <stop offset="0%" stop-color="#34d399" />
@@ -644,6 +656,7 @@ function ensureClusterDetailGrid(nodes) {
                     <circle cx="500" cy="3" r="4" fill="#34d399" filter="url(#cableGlow)" />
                     ${pathsHtml}
                 </svg>
+                ${badgesHtml}
             `;
             grid.appendChild(svgWrap);
 
