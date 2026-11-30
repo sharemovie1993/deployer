@@ -36,6 +36,7 @@ function populateHealthPresetDropdown(callback) {
 }
 
 let healthAutoRefreshInterval = null;
+let isHealthRefreshing = false;
 let isHealthAutoRefreshEnabled = true;
 let isHealthRecording = false;
 let healthRecordedRows = [];
@@ -530,9 +531,9 @@ function startHealthAutoRefresh() {
     stopHealthAutoRefresh();
     updateHealthAutoRefreshBtn();
     if (isHealthAutoRefreshEnabled) {
-        const intervalMs = clusterDetailMode ? 3000 : 15000;
+        const intervalMs = clusterDetailMode ? 10000 : 15000;
         healthAutoRefreshInterval = setInterval(() => {
-            if (document.hidden) return;
+            if (document.hidden || isHealthRefreshing) return;
             const healthContainer = document.getElementById('health-view-container');
             if (healthContainer && healthContainer.style.display !== 'none') {
                 refreshHealthMatrixUI(true); // true = silent refresh without flashing loader
