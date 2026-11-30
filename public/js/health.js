@@ -290,6 +290,9 @@ function buildClusterDetailCard(node, isCompact = false) {
                     </div>
                 </div>
             </div>
+            <div class="cd-pm2-bars" style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin-top:8px; padding-top:8px; border-top:1px solid rgba(52,211,153,0.16); font-family:monospace; font-size:10px;">
+                <div style="color:var(--text-muted); font-size:9.5px; grid-column:1/-1;">⏳ Memuat bar layanan PM2 (Redis, WA Service, Web, API)...</div>
+            </div>
         `;
     } else {
         const donutSz = isCompact ? 40 : 50;
@@ -336,6 +339,7 @@ function buildClusterDetailCard(node, isCompact = false) {
         disk: { ring: q(`#cd-disk-${safeIp} .donut-ring`), pct: q(`#cd-disk-${safeIp} .donut-pct`) },
         load: q('.cd-load'),
         pm2: q('.cd-pm2'),
+        pm2Bars: q('.cd-pm2-bars'),
         pgLabel: q('.cd-pg-label'),
         pg: q('.cd-pg'),
         redis: q('.cd-redis'),
@@ -462,6 +466,51 @@ function patchClusterDetailCard(node) {
         const workerCol = workerHealthPct === 100 ? '#34d399' : workerHealthPct > 70 ? '#fbbf24' : '#f87171';
         refs.pm2.textContent = `${s.workersOnline}/${s.workersTotal}`;
         refs.pm2.style.color = workerCol;
+    }
+
+    if (isPrimaryCard && refs.pm2Bars) {
+        const pm2List = res ? (res.pm2_workers || []) : [];
+        const serviceSlots = [
+            { key: 'absenta-redis', label: 'Redis', match: (n) => n.includes('redis') },
+            { key: 'absenta-wa-service', label: 'WA Service', match: (n) => n.includes('wa-service') || n.includes('whatsapp') || n === 'wa' },
+            { key: 'absenta-web', label: 'Web', match: (n) => n.includes('web') },
+            { key: 'absenta-api', label: 'API', match: (n) => n.includes('api') }
+        ];
+        const maxScaleMb = Math.max(1000, ...pm2List.map(w => w.memory_mb || 0));
+        refs.pm2Bars.innerHTML = serviceSlots.map(slot => {
+            const matched = pm2List.filter(w => slot.match((w.name || '').toLowerCase()));
+            if (matched.length === 0) {
+                return `
+                    <div style="background:rgba(255,255,255,0.03); padding:4px 7px; border-radius:6px; border:1px solid rgba(148,163,184,0.12);">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
+                            <span style="color:#94a3b8; font-weight:700;">⚪ ${slot.label}</span>
+                            <span style="color:#64748b; font-size:9px;">N/A</span>
+                        </div>
+                        <div style="background:rgba(255,255,255,0.06); height:4px; border-radius:4px; overflow:hidden;"></div>
+                    </div>`;
+            }
+            const onlineCount = matched.filter(w => w.status === 'online').length;
+            const totalMemMb = matched.reduce((acc, w) => acc + (w.memory_mb || 0), 0);
+            const totalCpuPct = Math.round(matched.reduce((acc, w) => acc + (w.cpu_percent || 0), 0) * 10) / 10;
+            const allOnline = onlineCount === matched.length;
+            const anyOnline = onlineCount > 0;
+            const barWidthPct = allOnline ? Math.max(4, Math.min(100, Math.round((totalMemMb / maxScaleMb) * 100))) : 100;
+            const barCol = !anyOnline ? '#ef4444' : !allOnline ? '#fbbf24' : totalMemMb > 1000 ? '#f87171' : totalMemMb > 500 ? '#fbbf24' : '#34d399';
+            const dot = !anyOnline ? '🔴' : !allOnline ? '🟡' : totalMemMb > 1000 ? '🔴' : totalMemMb > 500 ? '🟡' : '🟢';
+            const metaTxt = anyOnline ? `${totalMemMb}M • ${totalCpuPct}%` : 'STOPPED';
+            const metaCol = anyOnline ? '#cbd5e1' : '#f87171';
+            const instTxt = matched.length > 1 ? ` <span style="color:#64748b; font-size:8.5px;">(${onlineCount}/${matched.length})</span>` : '';
+            return `
+                <div style="background:rgba(255,255,255,0.04); padding:4px 7px; border-radius:6px; border:1px solid ${anyOnline ? 'rgba(52,211,153,0.16)' : 'rgba(239,68,68,0.45)'};" title="${matched.map(w => `${w.name}#${w.pm_id}: ${w.status} | ${w.memory_mb}MB | CPU ${w.cpu_percent}%`).join('\n')}">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-bottom:3px; white-space:nowrap;">
+                        <span style="color:#f1f5f9; font-weight:700; overflow:hidden; text-overflow:ellipsis;">${dot} ${slot.label}${instTxt}</span>
+                        <span style="color:${metaCol}; font-size:9px; font-weight:600;">${metaTxt}</span>
+                    </div>
+                    <div style="background:rgba(255,255,255,0.07); height:4px; border-radius:4px; overflow:hidden;">
+                        <div style="width:${barWidthPct}%; background:${barCol}; height:100%; border-radius:4px; transition:width 0.5s ease;"></div>
+                    </div>
+                </div>`;
+        }).join('');
     }
 
     const pgObj = res ? (res.postgres || {}) : {};
