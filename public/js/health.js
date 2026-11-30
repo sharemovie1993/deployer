@@ -230,17 +230,17 @@ function ensureClusterTopologyStyles() {
     document.head.appendChild(style);
 }
 
-function buildClusterDetailCard(node) {
+function buildClusterDetailCard(node, isCompact = false) {
     const ipKey = node.ip;
     const isPrimary = node.role === 'primary';
     const roleTag = isPrimary
         ? '<span style="font-size:9.5px; font-weight:800; color:#34d399; background:rgba(16,185,129,0.18); border:1px solid rgba(52,211,153,0.35); padding:2px 8px; border-radius:99px;">👑 PRIMARY HUB • DB + LB + REDIS</span>'
-        : '<span style="font-size:9px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.28); padding:2px 7px; border-radius:99px;">⚡ WORKER NODE</span>';
+        : `<span style="font-size:${isCompact ? '8.5px' : '9px'}; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.28); padding:2px 7px; border-radius:99px;">⚡ WORKER</span>`;
 
     const safeIp = ipKey.replace(/\./g, '_');
     const card = document.createElement('div');
     card.className = `health-card ${isPrimary ? 'cluster-primary-hub' : 'cluster-worker-node'}`;
-    card.style.cssText = isPrimary ? 'padding:12px 16px;' : 'padding:10px 12px;';
+    card.style.cssText = isPrimary ? 'padding:12px 16px;' : (isCompact ? 'padding:8px 9px;' : 'padding:10px 12px;');
 
     if (isPrimary) {
         card.innerHTML = `
@@ -250,7 +250,10 @@ function buildClusterDetailCard(node) {
                     <span style="font-size:13px; font-weight:800; color:#fff; font-family:monospace;">${ipKey}</span>
                     <span class="cd-nodeid" style="font-size:10px; color:var(--text-muted);">Menunggu telemetri...</span>
                 </div>
-                <span class="cd-status" style="font-size:10.5px; color:#94a3b8;">⏳ Memindai...</span>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span class="cd-gw" style="font-size:10px; font-weight:700; color:#94a3b8; background:rgba(255,255,255,0.05); padding:2px 8px; border-radius:99px;">🌐 Gateway/Lisensi: ...</span>
+                    <span class="cd-status" style="font-size:10.5px; color:#94a3b8;">⏳ Memindai...</span>
+                </div>
             </div>
             <div style="display:grid; grid-template-columns:auto 1fr; gap:14px; align-items:center;">
                 <div style="display:flex; gap:8px; align-items:center;">
@@ -279,30 +282,32 @@ function buildClusterDetailCard(node) {
             </div>
         `;
     } else {
+        const donutSz = isCompact ? 40 : 50;
+        const donutStroke = isCompact ? 4 : 5;
         card.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
                 ${roleTag}
-                <span class="cd-status" style="font-size:10px; color:#94a3b8;">⏳ Memindai...</span>
+                <span class="cd-status" style="font-size:${isCompact ? '9.5px' : '10px'}; color:#94a3b8;">⏳ Memindai...</span>
             </div>
             <div style="display:flex; align-items:baseline; justify-content:space-between; gap:6px; margin-bottom:6px;">
-                <span style="font-size:12px; font-weight:800; color:#fff; font-family:monospace;">${ipKey}</span>
-                <span class="cd-nodeid" style="font-size:9.5px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Menunggu...</span>
+                <span style="font-size:${isCompact ? '11px' : '12px'}; font-weight:800; color:#fff; font-family:monospace;">${ipKey}</span>
+                <span class="cd-nodeid" style="font-size:9px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Menunggu...</span>
             </div>
-            <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:4px; margin-bottom:8px;">
-                ${renderSvgDonut(0, '#f59e0b', 50, 5, '0%', 'CPU', `cd-cpu-${safeIp}`)}
-                ${renderSvgDonut(0, '#60a5fa', 50, 5, '0%', 'RAM', `cd-ram-${safeIp}`)}
-                ${renderSvgDonut(0, '#a78bfa', 50, 5, '0%', 'Disk', `cd-disk-${safeIp}`)}
+            <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:${isCompact ? '2px' : '4px'}; margin-bottom:${isCompact ? '6px' : '8px'};">
+                ${renderSvgDonut(0, '#f59e0b', donutSz, donutStroke, '0%', 'CPU', `cd-cpu-${safeIp}`)}
+                ${renderSvgDonut(0, '#60a5fa', donutSz, donutStroke, '0%', 'RAM', `cd-ram-${safeIp}`)}
+                ${renderSvgDonut(0, '#a78bfa', donutSz, donutStroke, '0%', 'Disk', `cd-disk-${safeIp}`)}
             </div>
-            <div style="display:flex; flex-direction:column; gap:4px; font-size:10px; font-family:monospace;">
-                <div style="display:flex; justify-content:space-between; background:rgba(255,255,255,0.035); padding:3px 6px; border-radius:4px;">
-                    <span style="color:var(--text-muted);">Beban / Worker</span>
+            <div style="display:flex; flex-direction:column; gap:3px; font-size:${isCompact ? '9px' : '10px'}; font-family:monospace;">
+                <div style="display:flex; justify-content:space-between; background:rgba(255,255,255,0.035); padding:3px 5px; border-radius:4px;">
+                    <span style="color:var(--text-muted);">${isCompact ? 'Beban' : 'Beban / Worker'}</span>
                     <span><span class="cd-load" style="color:#34d399; font-weight:800;">-</span> • <span class="cd-pm2" style="color:#34d399; font-weight:700;">-</span></span>
                 </div>
-                <div style="display:flex; justify-content:space-between; background:rgba(255,255,255,0.035); padding:3px 6px; border-radius:4px;">
+                <div style="display:flex; justify-content:space-between; background:rgba(255,255,255,0.035); padding:3px 5px; border-radius:4px;">
                     <span style="color:var(--text-muted);">Dilayani</span>
                     <span class="cd-tcp" style="color:#fff; font-weight:700;">-</span>
                 </div>
-                <div style="display:flex; justify-content:space-between; gap:6px; background:rgba(255,255,255,0.035); padding:3px 6px; border-radius:4px;">
+                <div style="display:flex; justify-content:space-between; gap:4px; background:rgba(255,255,255,0.035); padding:3px 5px; border-radius:4px;">
                     <span class="cd-pg" style="color:#60a5fa; font-weight:700;">-</span>
                     <span class="cd-git" style="color:#a78bfa; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</span>
                 </div>
@@ -314,6 +319,7 @@ function buildClusterDetailCard(node) {
     return {
         root: card,
         status: q('.cd-status'),
+        gw: q('.cd-gw'),
         nodeId: q('.cd-nodeid'),
         cpu: { ring: q(`#cd-cpu-${safeIp} .donut-ring`), pct: q(`#cd-cpu-${safeIp} .donut-pct`) },
         ram: { ring: q(`#cd-ram-${safeIp} .donut-ring`), pct: q(`#cd-ram-${safeIp} .donut-pct`) },
@@ -367,6 +373,22 @@ function patchClusterDetailCard(node) {
         refs.status.textContent = s.ok ? '● ONLINE' : '🔴 OFFLINE';
         refs.status.style.color = s.ok ? '#34d399' : '#f87171';
         refs.status.style.fontWeight = '700';
+    }
+    if (refs.gw) {
+        const gwObj = res ? (res.license_gateway || null) : null;
+        if (gwObj && gwObj.checked) {
+            if (gwObj.ok) {
+                refs.gw.textContent = `🌐 Gateway/Lisensi: OK (${gwObj.ms}ms)`;
+                refs.gw.style.color = '#34d399';
+                refs.gw.style.background = 'rgba(16,185,129,0.14)';
+                refs.gw.style.border = '1px solid rgba(52,211,153,0.35)';
+            } else {
+                refs.gw.textContent = '🔴 Gateway/Lisensi: PUTUS!';
+                refs.gw.style.color = '#fca5a5';
+                refs.gw.style.background = 'rgba(239,68,68,0.22)';
+                refs.gw.style.border = '1px solid rgba(239,68,68,0.6)';
+            }
+        }
     }
     if (refs.nodeId) refs.nodeId.textContent = s.nodeId || node.upstream;
 
@@ -539,11 +561,12 @@ function ensureClusterDetailGrid(nodes) {
             `;
             grid.appendChild(svgWrap);
 
-            // 3. Bottom Row: Adaptive Secondary Worker Nodes Grid
+            // 3. Bottom Row: Adaptive Secondary Worker Nodes Grid (Compact variant automatically when >= 4 cols)
+            const isCompactCards = colsPerRow >= 4;
             const secGrid = document.createElement('div');
-            secGrid.style.cssText = `display:grid; grid-template-columns:repeat(${colsPerRow}, minmax(0, 1fr)); gap:10px;`;
+            secGrid.style.cssText = `display:grid; grid-template-columns:repeat(${colsPerRow}, minmax(0, 1fr)); gap:${isCompactCards ? '8px' : '10px'};`;
             secondaryNodes.forEach(node => {
-                const refs = buildClusterDetailCard(node);
+                const refs = buildClusterDetailCard(node, isCompactCards);
                 clusterDetailCardRefs[node.ip] = refs;
                 secGrid.appendChild(refs.root);
             });
