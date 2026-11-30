@@ -562,13 +562,13 @@ for SUBNET in $SubnetsJoined; do
 done
 echo '$SudoPass' | sudo -S ufw reload >/dev/null 2>&1 || true
 
-echo '$SudoPass' | sudo -S systemctl enable pgbouncer >/dev/null 2>&1 || true
-if ! systemctl is-active --quiet pgbouncer || [ "`$NEED_RELOAD" -eq 1 ] || ! echo '$SudoPass' | sudo -S ss -tulpn | grep -qE '(0\.0\.0\.0|\*):6432'; then
-    echo '$SudoPass' | sudo -S systemctl restart pgbouncer
+echo '$SudoPass' | sudo -S -p '' systemctl enable pgbouncer >/dev/null 2>&1 || true
+if ! systemctl is-active --quiet pgbouncer || [ "`$NEED_RELOAD" -eq 1 ] || ! echo '$SudoPass' | sudo -S -p '' ss -tulpn 2>/dev/null | grep -qE '(0\.0\.0\.0|\*):6432'; then
+    echo '$SudoPass' | sudo -S -p '' systemctl restart pgbouncer 2>/dev/null
     sleep 1
 fi
 
-if echo '$SudoPass' | sudo -S ss -tulpn | grep -qE '(0\.0\.0\.0|\*):6432' && PGPASSWORD="`$DB_PASS" psql -h 127.0.0.1 -p 6432 -U "`$DB_USER" -d "`$DB_NAME" -t -A -c "SELECT 1;" 2>/dev/null | grep -qx "1"; then
+if echo '$SudoPass' | sudo -S -p '' ss -tulpn 2>/dev/null | grep -qE '(0\.0\.0\.0|\*):6432' && PGPASSWORD="`$DB_PASS" psql -h 127.0.0.1 -p 6432 -U "`$DB_USER" -d "`$DB_NAME" -t -A -c "SELECT 1;" 2>/dev/null | grep -qx "1"; then
     echo "✅ PgBouncer aktif & terverifikasi di 0.0.0.0:6432 ($DbNode:6432, transaction pooling)!"
     echo "PGBOUNCER_READY=1"
 else
@@ -577,7 +577,10 @@ else
 fi
 "@
     $PgBouncerB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($PgBouncerScript -replace "`r`n", "`n")))
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     $PgBouncerOut = (& ssh -n -i "$KeyPath" -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=20 "${TargetUser}@${DbNode}" "echo '$PgBouncerB64' | base64 -d | bash" 2>&1)
+    $ErrorActionPreference = $prevEap
     $PgBouncerOut | ForEach-Object { Write-Host $_ }
     $EffectiveDbPort = if ($PgBouncerOut -match "PGBOUNCER_READY=1") { "6432" } else { $PgPort }
 
