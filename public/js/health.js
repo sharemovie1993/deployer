@@ -338,7 +338,7 @@ function patchClusterDetailCard(node) {
         return;
     }
 
-    const isOnline = s.online;
+    const isOnline = Boolean(s.ok);
     if (!isPrimaryCard && refs.root) {
         refs.root.classList.toggle('cluster-worker-offline', !isOnline);
         refs.root.classList.toggle('cluster-worker-node', isOnline);
