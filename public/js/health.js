@@ -432,23 +432,72 @@ function scheduleClusterDetailPatch(node) {
 }
 
 function ensureClusterDetailGrid(nodes) {
+    ensureClusterTopologyStyles();
     clusterDetailNodes = nodes.slice();
     const grid = document.getElementById('cluster-detail-grid');
     if (!grid) return;
-    const currentIps = new Set(nodes.map(n => n.ip));
-    const cachedIps = new Set(Object.keys(clusterDetailCardRefs));
-    let needRebuild = grid.children.length !== nodes.length;
-    if (!needRebuild) {
-        for (const ip of currentIps) { if (!cachedIps.has(ip)) { needRebuild = true; break; } }
-    }
+    const topoKey = nodes.map(n => `${n.ip}:${n.role}`).join(',');
+    const needRebuild = grid.dataset.topoKey !== topoKey;
     if (needRebuild) {
+        grid.dataset.topoKey = topoKey;
+        grid.style.cssText = 'display:flex; flex-direction:column; align-items:stretch; gap:0; margin-bottom:14px;';
         grid.innerHTML = '';
         clusterDetailCardRefs = {};
-        nodes.forEach(node => {
-            const refs = buildClusterDetailCard(node);
-            clusterDetailCardRefs[node.ip] = refs;
-            grid.appendChild(refs.root);
-        });
+
+        const primaryNode = nodes.find(n => n.role === 'primary') || nodes[0];
+        const secondaryNodes = nodes.filter(n => n.ip !== primaryNode.ip);
+
+        // 1. Top Center: Primary Hub
+        const primaryWrap = document.createElement('div');
+        primaryWrap.style.cssText = 'width:100%; max-width:680px; margin:0 auto;';
+        const pRefs = buildClusterDetailCard(primaryNode);
+        clusterDetailCardRefs[primaryNode.ip] = pRefs;
+        primaryWrap.appendChild(pRefs.root);
+        grid.appendChild(primaryWrap);
+
+        // 2. Glowing Fiber-Optic Cable Veins (SVG)
+        if (secondaryNodes.length > 0) {
+            const svgWrap = document.createElement('div');
+            svgWrap.style.cssText = 'width:100%; height:52px; overflow:visible; pointer-events:none;';
+            const nSec = secondaryNodes.length;
+            let pathsHtml = '';
+            secondaryNodes.forEach((_, idx) => {
+                const targetX = Math.round(((idx + 0.5) / nSec) * 1000);
+                const d = `M 500 0 C 500 28, ${targetX} 24, ${targetX} 52`;
+                pathsHtml += `
+                    <path d="${d}" fill="none" stroke="rgba(56,189,248,0.22)" stroke-width="3" />
+                    <path d="${d}" fill="none" stroke="url(#cableGrad)" stroke-width="2.2" stroke-dasharray="10 22" class="cluster-cable-pulse" filter="url(#cableGlow)" />
+                    <circle cx="${targetX}" cy="50" r="3.5" fill="#38bdf8" filter="url(#cableGlow)" />
+                `;
+            });
+            svgWrap.innerHTML = `
+                <svg viewBox="0 0 1000 52" preserveAspectRatio="none" style="width:100%; height:52px; display:block;">
+                    <defs>
+                        <linearGradient id="cableGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                            <stop offset="0%" stop-color="#34d399" />
+                            <stop offset="100%" stop-color="#38bdf8" />
+                        </linearGradient>
+                        <filter id="cableGlow" x="-20%" y="-20%" width="140%" height="140%">
+                            <feGaussianBlur stdDeviation="2.5" result="blur" />
+                            <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+                        </filter>
+                    </defs>
+                    <circle cx="500" cy="3" r="4" fill="#34d399" filter="url(#cableGlow)" />
+                    ${pathsHtml}
+                </svg>
+            `;
+            grid.appendChild(svgWrap);
+
+            // 3. Bottom Row: Secondary Worker Nodes
+            const secGrid = document.createElement('div');
+            secGrid.style.cssText = 'display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:12px;';
+            secondaryNodes.forEach(node => {
+                const refs = buildClusterDetailCard(node);
+                clusterDetailCardRefs[node.ip] = refs;
+                secGrid.appendChild(refs.root);
+            });
+            grid.appendChild(secGrid);
+        }
     }
     nodes.forEach(node => patchClusterDetailCard(node));
 }
