@@ -100,6 +100,8 @@ function handleServerHealth(req, res, parsedUrl) {
         'ps -eo pid,ppid,rss,etime,comm,args | node -e \'const fs=require("fs");const prot=new Set((process.argv[1]+" "+(() =>{try{return JSON.parse(process.argv[2]).map(x=>x.pid).join(" ")}catch{return ""}})()).split(/\\s+/).filter(Boolean));const self=String(process.pid);let cnt=0,rssKb=0,samples=[];for(const l of fs.readFileSync(0,"utf8").split("\\n").slice(1)){const m=l.trim().match(/^(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\S+)\\s+(\\S+)\\s+(.*)$/);if(!m)continue;const[,pid,ppid,rss,et,comm,args]=m;if(pid===self||prot.has(pid)||args.includes("pm2")||args.includes("npm ")||args.includes("tsc")||args.includes("vite"))continue;const isNode=comm==="node"||args==="node"||args.startsWith("node ")||args.includes("/node ");if(isNode){cnt++;rssKb+=parseInt(rss,10)||0;if(samples.length<3)samples.push(pid+":"+args.slice(0,38));}}console.log(JSON.stringify({count:cnt,ram_mb:Math.round(rssKb/1024),samples}));\' "$PM2_D" "$PM2_LIST" 2>/dev/null || echo "{\"count\":0,\"ram_mb\":0,\"samples\":[]}"',
         'echo "=== CLOCK_INFO ==="',
         'echo "$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || echo UTC)|$(timedatectl show -p NTP --value 2>/dev/null || echo unknown)|$(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo unknown)|$(date +%s%3N 2>/dev/null || echo 0)"',
+        'echo "=== GIT_INFO ==="',
+        'git -C "$APP_DIR" log -1 --format="%h|%cr|%s" 2>/dev/null || echo "unknown|-|-"',
         'echo "=== PM2_JSON ==="',
         'pm2 jlist 2>/dev/null || echo "[]"',
         'echo "=== END_PM2 ==="'
@@ -255,6 +257,19 @@ function handleServerHealth(req, res, parsedUrl) {
             };
         }
 
+        let gitSummary = { hash: '', rel_time: '', subject: '' };
+        const gitMatch = stdout.match(/=== GIT_INFO ===\s*([^\r\n]+)/);
+        if (gitMatch && gitMatch[1]) {
+            const parts = gitMatch[1].trim().split('|');
+            if (parts[0] && parts[0] !== 'unknown') {
+                gitSummary = {
+                    hash: parts[0],
+                    rel_time: parts[1] || '',
+                    subject: parts.slice(2).join('|') || ''
+                };
+            }
+        }
+
         let tcpSummary = { api_estab: 0, web_estab: 0 };
         const tcpMatch = stdout.match(/=== TCP_INFO ===\s*(\d+),(\d+)/);
         if (tcpMatch) {
@@ -302,6 +317,7 @@ function handleServerHealth(req, res, parsedUrl) {
             redis: redisSummary,
             postgres: pgSummary,
             pgbouncer: pgbSummary,
+            git: gitSummary,
             tcp: tcpSummary,
             zombies: zombieSummary,
             clock: clockSummary,

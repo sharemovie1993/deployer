@@ -245,6 +245,10 @@ function buildClusterDetailCard(node) {
                 <div style="color:var(--text-muted); font-size:9px;">TCP ESTABLISHED (Web / API)</div>
                 <div class="cd-tcp" style="color:#fff; font-weight:800;">-</div>
             </div>
+            <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px; grid-column:span 2;">
+                <div style="color:var(--text-muted); font-size:9px;">GIT COMMIT</div>
+                <div class="cd-git" style="color:#cbd5e1; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</div>
+            </div>
         </div>
     `;
 
@@ -261,7 +265,8 @@ function buildClusterDetailCard(node) {
         pgLabel: q('.cd-pg-label'),
         pg: q('.cd-pg'),
         redis: q('.cd-redis'),
-        tcp: q('.cd-tcp')
+        tcp: q('.cd-tcp'),
+        git: q('.cd-git')
     };
 }
 
@@ -337,6 +342,18 @@ function patchClusterDetailCard(node) {
     const tcpApi = res ? (res.tcp || {}).api_estab || 0 : 0;
     const redisClients = res ? (res.redis || {}).clients || 0 : 0;
     if (refs.tcp) refs.tcp.textContent = `${tcpWeb} / ${tcpApi}${redisClients ? `  •  ${redisClients} redis-cli` : ''}`;
+
+    const gitObj = res ? (res.git || {}) : {};
+    if (refs.git) {
+        if (gitObj.hash) {
+            const shortMsg = gitObj.subject ? ` — ${gitObj.subject}` : '';
+            refs.git.innerHTML = `<span style="color:#a78bfa;">${escapeHtml(gitObj.hash)}</span>${gitObj.rel_time ? ` <span style="color:var(--text-muted); font-weight:500;">(${escapeHtml(gitObj.rel_time)})</span>` : ''}<span style="color:#94a3b8; font-weight:400;">${escapeHtml(shortMsg)}</span>`;
+            refs.git.title = `${gitObj.hash} (${gitObj.rel_time}) ${gitObj.subject || ''}`.trim();
+        } else {
+            refs.git.textContent = '-';
+            refs.git.title = '';
+        }
+    }
 }
 
 function scheduleClusterDetailPatch(node) {
