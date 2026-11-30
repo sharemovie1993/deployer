@@ -267,9 +267,9 @@ function buildClusterDetailCard(node, isCompact = false) {
             </div>
             <div style="display:grid; grid-template-columns:auto 1fr; gap:14px; align-items:center;">
                 <div style="display:flex; gap:8px; align-items:center;">
-                    ${renderSvgDonut(0, '#f59e0b', 54, 6, '0%', 'CPU', `cd-cpu-${safeIp}`)}
-                    ${renderSvgDonut(0, '#60a5fa', 54, 6, '0%', 'RAM', `cd-ram-${safeIp}`)}
-                    ${renderSvgDonut(0, '#a78bfa', 54, 6, '0%', 'Disk', `cd-disk-${safeIp}`)}
+                    ${renderSvgDonut(0, '#f59e0b', 54, 6, 'CPU', '', `cd-cpu-${safeIp}`)}
+                    ${renderSvgDonut(0, '#60a5fa', 54, 6, 'RAM', '', `cd-ram-${safeIp}`)}
+                    ${renderSvgDonut(0, '#a78bfa', 54, 6, 'Disk', '', `cd-disk-${safeIp}`)}
                 </div>
                 <div style="display:grid; grid-template-columns:repeat(2,1fr); gap:6px; font-size:10.5px; font-family:monospace;">
                     <div style="background:rgba(255,255,255,0.04); padding:5px 8px; border-radius:6px;">
@@ -307,17 +307,18 @@ function buildClusterDetailCard(node, isCompact = false) {
                 <span class="cd-nodeid" style="font-size:9px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Menunggu...</span>
             </div>
             <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:${isCompact ? '2px' : '4px'}; margin-bottom:${isCompact ? '6px' : '8px'};">
-                ${renderSvgDonut(0, '#f59e0b', donutSz, donutStroke, '0%', 'CPU', `cd-cpu-${safeIp}`)}
-                ${renderSvgDonut(0, '#60a5fa', donutSz, donutStroke, '0%', 'RAM', `cd-ram-${safeIp}`)}
-                ${renderSvgDonut(0, '#a78bfa', donutSz, donutStroke, '0%', 'Disk', `cd-disk-${safeIp}`)}
+                ${renderSvgDonut(0, '#f59e0b', donutSz, donutStroke, 'CPU', '', `cd-cpu-${safeIp}`)}
+                ${renderSvgDonut(0, '#60a5fa', donutSz, donutStroke, 'RAM', '', `cd-ram-${safeIp}`)}
+                ${renderSvgDonut(0, '#a78bfa', donutSz, donutStroke, 'Disk', '', `cd-disk-${safeIp}`)}
             </div>
-            <div style="display:flex; flex-direction:column; gap:3px; font-size:${isCompact ? '9px' : '10px'}; font-family:monospace;">
+            ${isCompact ? `
+            <div style="display:flex; flex-direction:column; gap:3px; font-size:9px; font-family:monospace;">
                 <div style="display:flex; justify-content:space-between; background:rgba(255,255,255,0.035); padding:3px 5px; border-radius:4px;">
-                    <span style="color:var(--text-muted);">${isCompact ? 'Beban' : 'Beban / Worker'}</span>
+                    <span style="color:var(--text-muted);">Beban/PM2</span>
                     <span><span class="cd-load" style="color:#34d399; font-weight:800;">-</span> • <span class="cd-pm2" style="color:#34d399; font-weight:700;">-</span></span>
                 </div>
                 <div style="display:flex; justify-content:space-between; background:rgba(255,255,255,0.035); padding:3px 5px; border-radius:4px;">
-                    <span style="color:var(--text-muted);">Dilayani</span>
+                    <span style="color:var(--text-muted);">API Aktif</span>
                     <span class="cd-tcp" style="color:#fff; font-weight:700;">-</span>
                 </div>
                 <div style="display:flex; justify-content:space-between; gap:4px; background:rgba(255,255,255,0.035); padding:3px 5px; border-radius:4px;">
@@ -325,6 +326,26 @@ function buildClusterDetailCard(node, isCompact = false) {
                     <span class="cd-git" style="color:#a78bfa; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</span>
                 </div>
             </div>
+            ` : `
+            <div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; font-size:10px; font-family:monospace;">
+                <div style="background:rgba(255,255,255,0.04); padding:4px 7px; border-radius:5px;">
+                    <div style="color:var(--text-muted); font-size:8px; letter-spacing:0.3px;">BEBAN &amp; PM2</div>
+                    <div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><span class="cd-load" style="color:#34d399; font-weight:800;">-</span> <span style="color:var(--text-muted);">•</span> <span class="cd-pm2" style="color:#34d399; font-weight:700;">-</span></div>
+                </div>
+                <div style="background:rgba(255,255,255,0.04); padding:4px 7px; border-radius:5px;">
+                    <div style="color:var(--text-muted); font-size:8px; letter-spacing:0.3px;">KONEKSI API</div>
+                    <div class="cd-tcp" style="color:#fff; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</div>
+                </div>
+                <div style="background:rgba(255,255,255,0.04); padding:4px 7px; border-radius:5px;">
+                    <div style="color:var(--text-muted); font-size:8px; letter-spacing:0.3px;">JALUR DATABASE</div>
+                    <div class="cd-pg" style="color:#60a5fa; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</div>
+                </div>
+                <div style="background:rgba(255,255,255,0.04); padding:4px 7px; border-radius:5px;">
+                    <div style="color:var(--text-muted); font-size:8px; letter-spacing:0.3px;">VERSI KODE</div>
+                    <div class="cd-git" style="color:#a78bfa; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</div>
+                </div>
+            </div>
+            `}
         `;
     }
 
@@ -531,9 +552,9 @@ function patchClusterDetailCard(node) {
             refs.pg.innerHTML = `<span style="color:${pgCol};">${pgTotalUsed}</span><span style="color:var(--text-muted);">/${pgMaxConn}</span>${pgbBadge}`;
         } else {
             const portBadge = pgbObj.db_port === '6432'
-                ? `<span style="color:#34d399;">PgBouncer :6432</span>`
-                : `<span style="color:#94a3b8;">Direct :${pgbObj.db_port || '5432'}</span>`;
-            refs.pg.innerHTML = `${pgLocalConns} DB • ${portBadge}`;
+                ? `<span style="color:#34d399;" title="Terhubung via PgBouncer :6432">PgB :6432</span>`
+                : `<span style="color:#94a3b8;" title="Koneksi Direct PostgreSQL :${pgbObj.db_port || '5432'}">Direct :${pgbObj.db_port || '5432'}</span>`;
+            refs.pg.innerHTML = `<span style="color:#e2e8f0;">${pgLocalConns} kon</span> <span style="color:var(--text-muted);">•</span> ${portBadge}`;
         }
     }
 
@@ -578,7 +599,7 @@ function patchClusterDetailCard(node) {
         if (isPrimaryCard) {
             refs.tcp.innerHTML = `<span style="color:#38bdf8;">${tcpWeb}</span> <span style="color:var(--text-muted); font-weight:500;">web</span> • <span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">API</span>`;
         } else {
-            refs.tcp.innerHTML = `<span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">koneksi API</span>`;
+            refs.tcp.innerHTML = `<span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">aktif</span>`;
         }
     }
 
