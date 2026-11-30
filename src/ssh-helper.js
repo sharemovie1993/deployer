@@ -49,13 +49,17 @@ function createSafeKeyFile(rawKeyPath) {
     const content = fs.readFileSync(keyPath);
     fs.writeFileSync(safeKeyPath, content, { mode: 0o600 });
 
-    // Restrict Windows ACL permissions ONCE using fast icacls (instead of slow PowerShell CLR)
+    // Restrict Windows ACL permissions ONCE using fast icacls (with full DOMAIN\USER) + PowerShell fallback
     if (process.platform === 'win32') {
         try {
-            const winUser = os.userInfo().username;
-            execSync(`icacls "${safeKeyPath}" /inheritance:r /grant:r "${winUser}:(R)"`, { timeout: 3000, stdio: 'ignore', windowsHide: true });
+            const whoami = execSync('whoami', { timeout: 2000, windowsHide: true }).toString().trim();
+            execSync(`icacls "${safeKeyPath}" /inheritance:r /grant:r "${whoami}:(F)"`, { timeout: 3000, stdio: 'ignore', windowsHide: true });
         } catch (e) {
-            /* ignore ACL errors */
+            try {
+                const safeKeyWin = safeKeyPath.replace(/\\/g, '\\\\');
+                const aclCmd = 'powershell -Command "$acl=New-Object System.Security.AccessControl.FileSecurity;$acl.SetAccessRuleProtection($true,$false);$rule=New-Object System.Security.AccessControl.FileSystemAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name,\'FullControl\',\'Allow\');$acl.AddAccessRule($rule);Set-Acl -Path \'' + safeKeyWin + '\' -AclObject $acl"';
+                execSync(aclCmd, { timeout: 5000, stdio: 'ignore', windowsHide: true });
+            } catch (_) {}
         }
     }
 
