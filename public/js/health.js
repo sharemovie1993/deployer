@@ -346,6 +346,7 @@ function buildClusterDetailCard(node, isCompact = false) {
                 </div>
             </div>
             `}
+            <button type="button" class="cd-expand-disk" onclick="expandNodeDiskUI('${ipKey}')" style="display:none; width:100%; margin-top:6px; padding:4px 8px; border-radius:6px; background:rgba(251,191,36,0.16); border:1px solid rgba(251,191,36,0.45); color:#fbbf24; font-size:10px; font-weight:700; cursor:pointer;" title="Perluas partisi LVM ke sisa ruang kosong disk (online tanpa reboot)">💾 Perluas Disk LVM</button>
         `;
     }
 
@@ -365,7 +366,8 @@ function buildClusterDetailCard(node, isCompact = false) {
         pg: q('.cd-pg'),
         redis: q('.cd-redis'),
         tcp: q('.cd-tcp'),
-        git: q('.cd-git')
+        git: q('.cd-git'),
+        expandDiskBtn: q('.cd-expand-disk')
     };
 }
 
@@ -476,6 +478,9 @@ function patchClusterDetailCard(node) {
     patchDonutRef(refs.cpu, s.cpuPct, cpuCol);
     patchDonutRef(refs.ram, s.ramPct, ramCol);
     patchDonutRef(refs.disk, diskPct, diskCol);
+    if (refs.expandDiskBtn) {
+        refs.expandDiskBtn.style.display = (isOnline && diskPct >= 75) ? 'block' : 'none';
+    }
 
     const loadM1 = res ? (res.load_avg || {}).m1 || 0 : 0;
     const loadCol = loadM1 > 8 ? '#f87171' : loadM1 > 4 ? '#fbbf24' : '#34d399';
@@ -1100,6 +1105,7 @@ function refreshHealthMatrixUI(isSilent = false) {
                     <div>📱 WA Leader: <code id="cluster-wa-leader" style="color: #38bdf8;">${waLeaderText}</code></div>
                     <div>⚖️ LB Upstreams: <code id="cluster-lb-upstreams" style="color: #fbbf24;">${lbUpstreamsText}</code></div>
                     <div id="cluster-zombie-wrap">${zombiePillHtml}</div>
+                    <button type="button" onclick="restartServiceUI('expand_disk')" title="Perluas partisi LVM root ke sisa ruang disk kosong secara online (tanpa reboot)" style="background:rgba(251,191,36,0.14);border:1px solid rgba(251,191,36,0.45);color:#fbbf24;padding:3px 9px;border-radius:6px;font-size:10.5px;font-weight:700;cursor:pointer;">💾 Perluas Disk LVM</button>
                 </div>
             </div>
         `;
@@ -1602,6 +1608,38 @@ function applySeamlessHealthUpdate(res) {
     });
 }
 
+function expandNodeDiskUI(nodeIp) {
+    const select = document.getElementById('health-target-preset');
+    if (!select) return;
+    const presetId = select.value;
+    if (!confirm(`Perluas partisi disk LVM (lvextend + resize2fs) pada node ${nodeIp} secara online tanpa reboot?`)) return;
+
+    const btn = document.querySelector(`#cd-disk-${nodeIp.replace(/\./g, '_')}`)?.closest('.health-card')?.querySelector('.cd-expand-disk');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ Memperluas Disk...';
+    }
+
+    const url = `/api/restart-service?id=${encodeURIComponent(presetId)}&service=expand_disk&nodeIp=${encodeURIComponent(nodeIp)}`;
+    fetch(url)
+        .then(r => r.json())
+        .then(res => {
+            if (res.success) {
+                alert(`✅ ${res.message || 'Perluasan disk selesai!'}`);
+            } else {
+                alert(`❌ Gagal: ${res.message || 'Perluasan disk gagal'}`);
+            }
+            refreshHealthMatrixUI();
+        })
+        .catch(err => {
+            alert(`❌ Error: ${err.message}`);
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = '💾 Perluas Disk LVM';
+            }
+        });
+}
+
 function restartServiceUI(serviceName) {
     const select = document.getElementById('health-target-preset');
     if (!select) return;
@@ -1612,6 +1650,7 @@ function restartServiceUI(serviceName) {
     else if (serviceName === 'delete_all') actionLabel = 'MENGHAPUS (DELETE) seluruh worker PM2 untuk pembersihan ID menggantung';
     else if (serviceName === 'reset_all') actionLabel = 'RESET TOTAL seluruh daemon PM2';
     else if (serviceName === 'reap_zombies') actionLabel = 'membersihkan seluruh proses Node.js zombie non-PM2 yang menggantung';
+    else if (serviceName === 'expand_disk') actionLabel = 'memperluas partisi disk LVM (lvextend + resize2fs) secara online tanpa reboot';
 
     const nodeTargetLabel = selectedClusterNodeIp ? `node ${selectedClusterNodeIp}` : 'server ini';
     if (!confirm(`Apakah Anda yakin ingin ${actionLabel} pada ${nodeTargetLabel}?`)) return;

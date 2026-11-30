@@ -443,6 +443,9 @@ function handleRestartService(req, res, parsedUrl) {
         const reaperJs = `const fs=require('fs');const prot=new Set((process.argv[1]+' '+(() =>{try{return JSON.parse(process.argv[2]).map(x=>x.pid).join(' ')}catch{return ''}})()).split(/\\s+/).filter(Boolean));const self=String(process.pid);const out=new Set();for(const l of fs.readFileSync(0,'utf8').split('\\n').slice(1)){const m=l.trim().match(/^(\\d+)\\s+(\\d+)\\s+(\\S+)\\s+(.*)$/);if(!m)continue;const[,pid,ppid,comm,args]=m;if(pid===self||prot.has(pid)||args.includes('pm2')||args.includes('npm ')||args.includes('tsc')||args.includes('vite'))continue;const isNode=comm==='node'||args==='node'||args.startsWith('node ')||args.includes('/node ');if(isNode)out.add(pid);}if(out.size>0)console.log(Array.from(out).join(' '));`;
         const b64Reaper = Buffer.from(reaperJs, 'utf8').toString('base64');
         restartCmd = `PM2_L=$(pm2 jlist 2>/dev/null || echo "[]"); PM2_D=$(pgrep -f "PM2 v" 2>/dev/null | tr "\\n" " "); Z=$(ps -eo pid,ppid,comm,args | node -e "eval(Buffer.from('${b64Reaper}','base64').toString())" "$PM2_D" "$PM2_L"); [ -n "$Z" ] && kill -TERM $Z 2>/dev/null || true; sleep 1; for p in $Z; do kill -KILL "$p" 2>/dev/null || true; done; find /tmp -maxdepth 1 -type f \\( -name "*.js" -o -name "*.mjs" \\) -mtime +1 -delete 2>/dev/null || true; echo "REAPED=$Z"`;
+    } else if (serviceName === 'expand_disk') {
+        const sudoNoPrompt = sudoPass ? `echo '${sudoPass}' | sudo -S -p ''` : 'sudo -n';
+        restartCmd = `ROOT_DEV=$(findmnt -n -o SOURCE /); if echo "$ROOT_DEV" | grep -qE '^/dev/mapper/|^/dev/.*vg'; then ${sudoNoPrompt} lvextend -l +100%FREE "$ROOT_DEV" 2>/dev/null || true; ${sudoNoPrompt} resize2fs "$ROOT_DEV" 2>/dev/null || ${sudoNoPrompt} xfs_growfs / 2>/dev/null || true; fi; df -h / | tail -n 1`;
     }
 
     executeSshCommand({
@@ -450,13 +453,16 @@ function handleRestartService(req, res, parsedUrl) {
         user: target.user,
         ip: target.ip,
         command: restartCmd,
-        timeoutMs: 12000
+        timeoutMs: serviceName === 'expand_disk' ? 30000 : 12000
     }).then(result => {
+        const outLine = (result.stdout || '').trim().split(/\r?\n/).pop() || '';
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
             success: result.success,
             message: serviceName === 'reap_zombies'
                 ? 'Pembersihan proses Node zombie & koneksi pool menggantung selesai.'
+                : serviceName === 'expand_disk'
+                ? `Perluasan disk LVM selesai (${outLine || 'OK'}).`
                 : `Restart ${serviceName} selesai.`
         }));
     });
