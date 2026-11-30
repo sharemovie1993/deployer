@@ -245,6 +245,7 @@ $GitRepoUrl   = $Discovered["GIT_URL"]
 $BackendPort  = if ($Discovered["B_PORT"])     { $Discovered["B_PORT"] }     else { "3003" }
 $FrontendPort = if ($Discovered["F_PORT"])     { $Discovered["F_PORT"] }     else { "5175" }
 $PgPort       = if ($Discovered["PG_PORT"])    { $Discovered["PG_PORT"] }    else { "5432" }
+$EffectiveDbPort = $PgPort
 $RedisPort    = if ($Discovered["REDIS_PORT"]) { $Discovered["REDIS_PORT"] } else { "6379" }
 $S3Port       = if ($Discovered["S3_PORT"])    { $Discovered["S3_PORT"] }    else { "9000" }
 $TargetDomain   = $Discovered["DOMAIN"]
@@ -482,13 +483,99 @@ if [ "`$SCHEMA_CHANGED" -eq 0 ]; then
     exit 0
 fi
 
-echo "🗄️ Perubahan schema.prisma terdeteksi! Menjalankan 1x safe 'prisma db push --skip-generate' di Primary ($DbNode)..."
+echo "🗄️ Perubahan schema.prisma terdeteksi! Menjalankan 1x safe 'prisma db push --skip-generate' langsung ke PostgreSQL :5432 di Primary ($DbNode)..."
 cp -f "$AppDir/absenta_backend/.env" "`$STAGING_DIR/absenta_backend/.env" 2>/dev/null || true
 cd "`$STAGING_DIR/absenta_backend"
-npx prisma db push --skip-generate
+DIRECT_DB_URL=`$(grep -E "^DATABASE_URL=" "`$STAGING_DIR/absenta_backend/.env" | tail -n 1 | cut -d'=' -f2- | tr -d "\"' " | sed -E 's|:6432/|:5432/|g; s/([?&])pgbouncer=true&?/\1/g; s/[?&]$//')
+DATABASE_URL="`$DIRECT_DB_URL" npx prisma db push --skip-generate
 echo "✅ Sinkronisasi skema PostgreSQL produksi selesai dengan aman (tanpa data loss)!"
 "@
     Invoke-RemoteBash -TargetIP $DbNode -ScriptContent $SchemaSyncScript
+
+    # ── FASE 2.7: IDEMPOTENT PGBOUNCER CONNECTION POOLER (:6432) DI PRIMARY ($DbNode) ──
+    Show-Header "FASE 2.7: PGBOUNCER CONNECTION POOLER ($DbNode:6432)"
+    $PgBouncerScript = @"
+set -e
+ENV_FILE="$AppDir/absenta_backend/.env"
+RAW_DB=`$(grep -E "^DATABASE_URL=" "`$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d'=' -f2- | tr -d "\"' " || echo "")
+if [ -z "`$RAW_DB" ]; then
+    echo "PGBOUNCER_READY=0"
+    exit 0
+fi
+
+DB_USER=`$(node -e "const u=new URL(process.argv[1]);console.log(decodeURIComponent(u.username))" "`$RAW_DB" 2>/dev/null || echo "postgres")
+DB_PASS=`$(node -e "const u=new URL(process.argv[1]);console.log(decodeURIComponent(u.password))" "`$RAW_DB" 2>/dev/null || echo "")
+DB_NAME=`$(node -e "const u=new URL(process.argv[1]);console.log(u.pathname.replace(/^\//,''))" "`$RAW_DB" 2>/dev/null || echo "lokal")
+
+if ! command -v pgbouncer >/dev/null 2>&1; then
+    echo "📦 Menginstal PgBouncer di $DbNode..."
+    echo '$SudoPass' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1
+    echo '$SudoPass' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get install -y -qq pgbouncer >/dev/null 2>&1
+fi
+
+PG_SHADOW_HASH=`$(cd /tmp && echo '$SudoPass' | sudo -S -u postgres psql -t -A -c "SELECT passwd FROM pg_shadow WHERE usename='`$DB_USER' LIMIT 1;" 2>/dev/null || echo "")
+if [ -z "`$PG_SHADOW_HASH" ]; then
+    echo "⚠️ Gagal membaca hash pg_shadow untuk user `$DB_USER, tetap memakai port 5432."
+    echo "PGBOUNCER_READY=0"
+    exit 0
+fi
+
+USERLIST_TMP="/tmp/pgbouncer_userlist.tmp"
+printf '"%s" "%s"\n' "`$DB_USER" "`$PG_SHADOW_HASH" > "`$USERLIST_TMP"
+echo '$SudoPass' | sudo -S cp "`$USERLIST_TMP" /etc/pgbouncer/userlist.txt
+rm -f "`$USERLIST_TMP"
+echo '$SudoPass' | sudo -S chown postgres:postgres /etc/pgbouncer/userlist.txt
+echo '$SudoPass' | sudo -S chmod 640 /etc/pgbouncer/userlist.txt
+
+INI_TMP="/tmp/pgbouncer_ini.tmp"
+cat > "`$INI_TMP" << 'PGBEOF'
+[databases]
+* = host=127.0.0.1 port=5432
+
+[pgbouncer]
+listen_addr = 0.0.0.0
+listen_port = 6432
+auth_type = scram-sha-256
+auth_file = /etc/pgbouncer/userlist.txt
+pool_mode = transaction
+max_client_conn = 1000
+default_pool_size = 40
+min_pool_size = 10
+reserve_pool_size = 15
+reserve_pool_timeout = 3
+server_reset_query = DISCARD ALL
+ignore_startup_parameters = extra_float_options,application_name
+logfile = /var/log/postgresql/pgbouncer.log
+pidfile = /run/postgresql/pgbouncer.pid
+PGBEOF
+
+NEED_RELOAD=0
+if ! echo '$SudoPass' | sudo -S diff -q "`$INI_TMP" /etc/pgbouncer/pgbouncer.ini >/dev/null 2>&1; then
+    echo '$SudoPass' | sudo -S cp "`$INI_TMP" /etc/pgbouncer/pgbouncer.ini
+    echo '$SudoPass' | sudo -S chown postgres:postgres /etc/pgbouncer/pgbouncer.ini
+    NEED_RELOAD=1
+fi
+rm -f "`$INI_TMP"
+
+echo '$SudoPass' | sudo -S systemctl enable pgbouncer >/dev/null 2>&1 || true
+if ! systemctl is-active --quiet pgbouncer; then
+    echo '$SudoPass' | sudo -S systemctl restart pgbouncer
+elif [ "`$NEED_RELOAD" -eq 1 ]; then
+    echo '$SudoPass' | sudo -S systemctl reload pgbouncer 2>/dev/null || echo '$SudoPass' | sudo -S systemctl restart pgbouncer
+fi
+
+if PGPASSWORD="`$DB_PASS" psql -h 127.0.0.1 -p 6432 -U "`$DB_USER" -d "`$DB_NAME" -t -A -c "SELECT 1;" 2>/dev/null | grep -qx "1"; then
+    echo "✅ PgBouncer aktif & terverifikasi di $DbNode:6432 (transaction pooling)!"
+    echo "PGBOUNCER_READY=1"
+else
+    echo "⚠️ Verifikasi PgBouncer :6432 gagal, fallback aman ke :5432."
+    echo "PGBOUNCER_READY=0"
+fi
+"@
+    $PgBouncerB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($PgBouncerScript -replace "`r`n", "`n")))
+    $PgBouncerOut = (& ssh -n -i "$KeyPath" -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=20 "${TargetUser}@${DbNode}" "echo '$PgBouncerB64' | base64 -d | bash" 2>&1)
+    $PgBouncerOut | ForEach-Object { Write-Host $_ }
+    $EffectiveDbPort = if ($PgBouncerOut -match "PGBOUNCER_READY=1") { "6432" } else { $PgPort }
 
     $LocalBackendDistTar = Join-Path $env:TEMP "absenta_staging_backend_dist.tar.gz"
     Remove-Item $LocalBackendDistTar -Force -ErrorAction SilentlyContinue
@@ -646,8 +733,12 @@ if [ -n '$MasterFrontendEnvB64' ]; then
     echo '$MasterFrontendEnvB64' | base64 -d > absenta_frontend/.env
 fi
 
-# Zero-Touch Dynamic .env Transformation untuk Node $WorkerIP (Tanpa Hardcoded Port!)
-sed -i -E "s|^(DATABASE_URL=.*@)[^:/]+(:[0-9]+/.*)|\1${TargetDbHost}\2|g" absenta_backend/.env
+# Zero-Touch Dynamic .env Transformation untuk Node $WorkerIP (Otomatis port 6432 jika PgBouncer aktif)
+TARGET_DB_PORT="$EffectiveDbPort"
+sed -i -E "s|^(DATABASE_URL=.*@)[^:/]+:[0-9]+(/.*)|\1${TargetDbHost}:`${TARGET_DB_PORT}\2|g" absenta_backend/.env
+if [ "`$TARGET_DB_PORT" = "6432" ] && grep -q "^DATABASE_URL=" absenta_backend/.env && ! grep -q "pgbouncer=true" absenta_backend/.env; then
+    sed -i -E '/^DATABASE_URL=/{ /\?/{s/$/\&pgbouncer=true/}; /\?/!{s/$/?pgbouncer=true/} }' absenta_backend/.env
+fi
 
 if grep -q "^REDIS_URL=" absenta_backend/.env; then
     sed -i -E "s|^(REDIS_URL=\"?redis://([^:@/]*@)?)[^:/\"]+(:[0-9]+.*)|\1${TargetRedisHost}\3|g" absenta_backend/.env
