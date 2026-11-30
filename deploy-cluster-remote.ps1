@@ -711,9 +711,9 @@ MAX_BY_RAM=`$(( (TOTAL_RAM_MB - 1800) / 900 ))
 if [ "`$MAX_BY_RAM" -lt 2 ]; then MAX_BY_RAM=2; fi
 OPTIMAL_INSTANCES="`$PHYS_CORES"
 if [ "`$MAX_BY_RAM" -lt "`$OPTIMAL_INSTANCES" ]; then OPTIMAL_INSTANCES="`$MAX_BY_RAM"; fi
-# Primary node menjalankan PostgreSQL + Redis + WA + Web, batasi maksimal 2 worker API agar DB tetap lega
-if [ "$ClusterRole" = "primary" ] && [ "`$OPTIMAL_INSTANCES" -gt 2 ]; then
-    OPTIMAL_INSTANCES=2
+# Primary node menjalankan PostgreSQL + Redis + WA + Web, batasi maksimal 1 worker API agar DB tetap lega
+if [ "$ClusterRole" = "primary" ] && [ "`$OPTIMAL_INSTANCES" -gt 1 ]; then
+    OPTIMAL_INSTANCES=1
 fi
 echo "🧠 Smart Worker Sizing [$WorkerIP]: Logical=`$LOGICAL_CPUS | PhysicalCores=`$PHYS_CORES | RAM=`${TOTAL_RAM_MB}MB -> PM2_INSTANCES=`$OPTIMAL_INSTANCES"
 if grep -q "^PM2_INSTANCES=" absenta_backend/.env; then
