@@ -47,7 +47,7 @@ let selectedClusterNodeIp = '';
 let cachedPrimaryLbUpstreams = '';
 let cachedPrimaryIp = '';
 let clusterNodeSummaries = {};
-let clusterDetailMode = false;
+let clusterDetailMode = localStorage.getItem('health_cluster_detail_mode') !== '0';
 
 function buildServerHealthUrl(presetId, nodeIp) {
     let url = '/api/server-health?id=' + encodeURIComponent(presetId);
@@ -154,6 +154,7 @@ function selectClusterNode(nodeIp) {
 
 function toggleClusterDetailMode() {
     clusterDetailMode = !clusterDetailMode;
+    try { localStorage.setItem('health_cluster_detail_mode', clusterDetailMode ? '1' : '0'); } catch (_) {}
     startHealthAutoRefresh();
     updateHealthAutoRefreshBtn();
     refreshHealthMatrixUI(false);
@@ -668,7 +669,6 @@ function refreshHealthMatrixUI(isSilent = false) {
         cachedPrimaryLbUpstreams = '';
         cachedPrimaryIp = '';
         clusterNodeSummaries = {};
-        clusterDetailMode = false;
         clearClusterDetailCache();
         display.removeAttribute('data-health-rendered');
     }
