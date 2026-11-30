@@ -6,7 +6,7 @@ function populateHealthPresetDropdown(callback) {
     }
 
     if (typeof window.populatePresetDropdown === 'function') {
-        window.populatePresetDropdown(select, { includeLocal: true });
+        window.populatePresetDropdown(select, { includeLocal: false });
         if (window.activePresetId && select.querySelector(`option[value="${window.activePresetId}"]`)) {
             select.value = window.activePresetId;
         }
@@ -16,7 +16,7 @@ function populateHealthPresetDropdown(callback) {
         .then(res => res.json())
         .then(res => {
             if (res.success && Array.isArray(res.data)) {
-                let html = '<option value="local">💻 Server Windows Lokal (Localhost)</option>';
+                let html = '';
                 res.data.forEach(p => {
                     const pName = p.name || ('Server ' + p.vpsIp);
                     const projLabel = p.project === 'licensing' ? '[Server Lisensi]' : '[Project Absenta]';
@@ -37,18 +37,480 @@ function populateHealthPresetDropdown(callback) {
 
 let healthAutoRefreshInterval = null;
 let isHealthAutoRefreshEnabled = true;
+let isHealthRecording = false;
+let healthRecordedRows = [];
+const MAX_HEALTH_RECORD_ROWS = 5000;
+
+let lastHealthPresetId = '';
+let selectedClusterNodeIp = '';
+let cachedPrimaryLbUpstreams = '';
+let cachedPrimaryIp = '';
+let clusterNodeSummaries = {};
+let clusterDetailMode = false;
+
+function buildServerHealthUrl(presetId, nodeIp) {
+    let url = '/api/server-health?id=' + encodeURIComponent(presetId);
+    if (nodeIp) {
+        url += '&nodeIp=' + encodeURIComponent(nodeIp);
+    }
+    return url;
+}
+
+function parseLbUpstreamNodes(lbStr, primaryIp) {
+    if (!lbStr || typeof lbStr !== 'string') return [];
+    const tokens = lbStr.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
+    const seen = new Set();
+    const nodes = [];
+    tokens.forEach(tok => {
+        const host = tok.replace(/:\d+$/, '');
+        const isLocalTok = host === '127.0.0.1' || host === 'localhost' || host === primaryIp;
+        const ip = isLocalTok ? (primaryIp || '127.0.0.1') : host;
+        if (!ip || seen.has(ip)) return;
+        seen.add(ip);
+        nodes.push({
+            ip,
+            upstream: tok,
+            role: isLocalTok ? 'primary' : 'secondary'
+        });
+    });
+    return nodes;
+}
+
+function updateClusterSummaryFromResponse(res) {
+    if (!res || !res.server_ip) return;
+    const workers = res.pm2_workers || [];
+    const onlineWorkers = workers.filter(w => w.status === 'online').length;
+    const ram = res.ram || {};
+    const cpu = res.cpu || {};
+    const ramPct = ram.total_mb > 0 ? Math.round((ram.used_mb / ram.total_mb) * 100) : 0;
+    const cpuPct = Math.min(100, Math.max(0, cpu.usage_pct || 0));
+    const cluster = res.cluster || {};
+    const bhc = String(res.backend_http_code || '000');
+    const isOnline = res.success && (workers.length > 0 ? onlineWorkers > 0 : bhc !== '000');
+
+    clusterNodeSummaries[res.server_ip] = {
+        loading: false,
+        ok: isOnline,
+        role: cluster.role || 'primary',
+        nodeId: cluster.node_id || res.server_ip,
+        cpuPct,
+        ramPct,
+        ramUsed: ram.used_mb || 0,
+        ramTotal: ram.total_mb || 0,
+        workersOnline: onlineWorkers,
+        workersTotal: workers.length,
+        fullRes: res
+    };
+}
+
+function renderClusterNodesStripInner(nodes, activeIp) {
+    return nodes.map(node => {
+        const isActive = node.ip === activeIp;
+        const isPrimary = node.role === 'primary';
+        const s = clusterNodeSummaries[node.ip] || { loading: true };
+        const borderCol = isActive ? (isPrimary ? '#34d399' : '#38bdf8') : 'rgba(255,255,255,0.08)';
+        const bgCol = isActive ? (isPrimary ? 'rgba(16,185,129,0.10)' : 'rgba(56,189,248,0.10)') : 'rgba(15,23,42,0.55)';
+        const roleTag = isPrimary
+            ? '<span style="font-size:9.5px; font-weight:700; color:#34d399; background:rgba(16,185,129,0.16); padding:2px 6px; border-radius:4px;">👑 PRIMARY LB</span>'
+            : '<span style="font-size:9.5px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.16); padding:2px 6px; border-radius:4px;">⚡ SECONDARY</span>';
+
+        let statusHtml = '<span style="font-size:10px; color:#94a3b8;">⏳ Memindai...</span>';
+        let metricsHtml = '<div style="font-size:10px; color:var(--text-muted); margin-top:6px;">Menunggu telemetri node...</div>';
+        if (!s.loading) {
+            statusHtml = s.ok
+                ? '<span style="font-size:10px; font-weight:700; color:#34d399;">● ONLINE</span>'
+                : '<span style="font-size:10px; font-weight:700; color:#f87171;">🔴 OFFLINE</span>';
+            const cpuCol = s.cpuPct > 85 ? '#f87171' : s.cpuPct > 65 ? '#fbbf24' : '#34d399';
+            const ramCol = s.ramPct > 85 ? '#f87171' : s.ramPct > 70 ? '#fbbf24' : '#60a5fa';
+            metricsHtml = `
+                <div style="display:flex; justify-content:space-between; gap:8px; margin-top:6px; font-size:10.5px; font-family:monospace;">
+                    <span>CPU: <b style="color:${cpuCol};">${s.cpuPct}%</b></span>
+                    <span>RAM: <b style="color:${ramCol};">${s.ramPct}%</b></span>
+                    <span>PM2: <b style="color:#fff;">${s.workersOnline}/${s.workersTotal}</b></span>
+                </div>
+            `;
+        }
+
+        return `
+            <div onclick="selectClusterNode('${node.ip}')"
+                 style="cursor:pointer; padding:10px 12px; border-radius:10px; border:1.5px solid ${borderCol}; background:${bgCol}; transition:all 0.15s ease;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+                    ${roleTag}
+                    ${statusHtml}
+                </div>
+                <div style="font-size:12px; font-weight:700; color:#fff; font-family:monospace;">${node.ip}</div>
+                <div style="font-size:10px; color:var(--text-muted);">${s.nodeId ? s.nodeId : node.upstream} • ${isActive ? '<span style="color:#fbbf24;font-weight:600;">Sedang Ditampilkan</span>' : 'Klik untuk inspeksi'}</div>
+                ${metricsHtml}
+            </div>
+        `;
+    }).join('');
+}
+
+function selectClusterNode(nodeIp) {
+    selectedClusterNodeIp = (nodeIp === cachedPrimaryIp || !nodeIp) ? '' : nodeIp;
+    refreshHealthMatrixUI(false);
+}
+
+function toggleClusterDetailMode() {
+    clusterDetailMode = !clusterDetailMode;
+    startHealthAutoRefresh();
+    updateHealthAutoRefreshBtn();
+    refreshHealthMatrixUI(false);
+}
+
+let clusterDetailCardRefs = {};
+let clusterDetailNodes = [];
+let clusterDetailRafPending = false;
+let clusterDetailDirtyIps = new Set();
+let clusterStripRafPending = false;
+let clusterStripState = null;
+
+function scheduleClusterStripUpdate(nodes, activeIp) {
+    clusterStripState = { nodes, activeIp };
+    if (clusterStripRafPending) return;
+    clusterStripRafPending = true;
+    requestAnimationFrame(() => {
+        clusterStripRafPending = false;
+        if (!clusterStripState) return;
+        const { nodes: ns, activeIp: ai } = clusterStripState;
+        clusterStripState = null;
+        const strip = document.getElementById('cluster-nodes-grid');
+        if (strip) strip.innerHTML = renderClusterNodesStripInner(ns, ai);
+    });
+}
+
+function clearClusterDetailCache() {
+    clusterDetailCardRefs = {};
+    clusterDetailNodes = [];
+    clusterDetailDirtyIps.clear();
+    clusterDetailRafPending = false;
+}
+
+function patchDonutRef(refs, percent, color) {
+    if (!refs || !refs.ring) return;
+    const r = parseFloat(refs.ring.getAttribute('r'));
+    const circumference = 2 * Math.PI * r;
+    const p = Math.min(100, Math.max(0, percent));
+    const offset = circumference - (p / 100) * circumference;
+    refs.ring.style.strokeDashoffset = offset;
+    refs.ring.setAttribute('stroke', color);
+    if (refs.pct) refs.pct.textContent = p + '%';
+}
+
+function buildClusterDetailCard(node) {
+    const ipKey = node.ip;
+    const isPrimary = node.role === 'primary';
+    const borderCol = isPrimary ? '#34d399' : '#38bdf8';
+    const roleTag = isPrimary
+        ? '<span style="font-size:9px; font-weight:700; color:#34d399; background:rgba(16,185,129,0.16); padding:2px 6px; border-radius:4px;">👑 PRIMARY</span>'
+        : '<span style="font-size:9px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.16); padding:2px 6px; border-radius:4px;">⚡ SECONDARY</span>';
+
+    const safeIp = ipKey.replace(/\./g, '_');
+    const card = document.createElement('div');
+    card.className = 'health-card';
+    card.style.cssText = `padding:10px 12px; border:1.5px solid ${borderCol};`;
+    const redisBlock = isPrimary ? `
+            <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px;">
+                <div style="color:var(--text-muted); font-size:9px;">REDIS HIT</div>
+                <div class="cd-redis" style="color:#34d399; font-weight:800;">-</div>
+            </div>` : '';
+
+    card.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            ${roleTag}
+            <span class="cd-status" style="font-size:10px; color:#94a3b8;">⏳ Memindai...</span>
+        </div>
+        <div style="font-size:12px; font-weight:700; color:#fff; font-family:monospace;">${ipKey}</div>
+        <div class="cd-nodeid" style="font-size:10px; color:var(--text-muted); margin-bottom:8px;">Menunggu telemetri node...</div>
+        <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:4px; margin-bottom:8px;">
+            ${renderSvgDonut(0, '#f59e0b', 56, 6, '0%', 'CPU', `cd-cpu-${safeIp}`)}
+            ${renderSvgDonut(0, '#60a5fa', 56, 6, '0%', 'RAM', `cd-ram-${safeIp}`)}
+            ${renderSvgDonut(0, '#a78bfa', 56, 6, '0%', 'Disk', `cd-disk-${safeIp}`)}
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(2,1fr); gap:6px; font-size:10px; font-family:monospace;">
+            <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px;">
+                <div style="color:var(--text-muted); font-size:9px;">LOAD 1m</div>
+                <div class="cd-load" style="color:#34d399; font-weight:800;">-</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px;">
+                <div style="color:var(--text-muted); font-size:9px;">PM2</div>
+                <div class="cd-pm2" style="color:#34d399; font-weight:800;">-</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px; grid-column:${isPrimary ? '' : 'span 2'};">
+                <div style="color:var(--text-muted); font-size:9px;">${isPrimary ? 'POSTGRES (TOTAL)' : 'DB CONN (NODE)'}</div>
+                <div class="cd-pg" style="color:#fff; font-weight:800;">-</div>
+            </div>
+            ${redisBlock}
+            <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px; grid-column:span 2;">
+                <div style="color:var(--text-muted); font-size:9px;">TCP ESTABLISHED (Web / API)</div>
+                <div class="cd-tcp" style="color:#fff; font-weight:800;">-</div>
+            </div>
+        </div>
+    `;
+
+    const q = (sel) => card.querySelector(sel);
+    return {
+        root: card,
+        status: q('.cd-status'),
+        nodeId: q('.cd-nodeid'),
+        cpu: { ring: q(`#cd-cpu-${safeIp} .donut-ring`), pct: q(`#cd-cpu-${safeIp} .donut-pct`) },
+        ram: { ring: q(`#cd-ram-${safeIp} .donut-ring`), pct: q(`#cd-ram-${safeIp} .donut-pct`) },
+        disk: { ring: q(`#cd-disk-${safeIp} .donut-ring`), pct: q(`#cd-disk-${safeIp} .donut-pct`) },
+        load: q('.cd-load'),
+        pm2: q('.cd-pm2'),
+        pg: q('.cd-pg'),
+        redis: q('.cd-redis'),
+        tcp: q('.cd-tcp')
+    };
+}
+
+function patchClusterDetailCard(node) {
+    const refs = clusterDetailCardRefs[node.ip];
+    if (!refs) return;
+    const s = clusterNodeSummaries[node.ip];
+    if (!s || s.loading) {
+        if (refs.status) { refs.status.textContent = '⏳ Memindai...'; refs.status.style.color = '#94a3b8'; refs.status.style.fontWeight = ''; }
+        return;
+    }
+
+    if (refs.status) {
+        refs.status.textContent = s.ok ? '● ONLINE' : '🔴 OFFLINE';
+        refs.status.style.color = s.ok ? '#34d399' : '#f87171';
+        refs.status.style.fontWeight = '700';
+    }
+    if (refs.nodeId) refs.nodeId.textContent = s.nodeId || node.upstream;
+
+    const cpuCol = s.cpuPct > 85 ? '#f87171' : s.cpuPct > 65 ? '#fbbf24' : '#f59e0b';
+    const ramCol = s.ramPct > 85 ? '#f87171' : s.ramPct > 70 ? '#fbbf24' : '#60a5fa';
+    const res = s.fullRes;
+    const diskPct = res ? parseInt((res.disk || {}).usage_pct || '0', 10) : 0;
+    const diskCol = diskPct < 75 ? '#a78bfa' : diskPct < 90 ? '#fbbf24' : '#f87171';
+
+    patchDonutRef(refs.cpu, s.cpuPct, cpuCol);
+    patchDonutRef(refs.ram, s.ramPct, ramCol);
+    patchDonutRef(refs.disk, diskPct, diskCol);
+
+    const loadM1 = res ? (res.load_avg || {}).m1 || 0 : 0;
+    const loadCol = loadM1 > 8 ? '#f87171' : loadM1 > 4 ? '#fbbf24' : '#34d399';
+    if (refs.load) { refs.load.textContent = loadM1; refs.load.style.color = loadCol; }
+
+    if (refs.pm2) {
+        const workerHealthPct = s.workersTotal > 0 ? Math.round((s.workersOnline / s.workersTotal) * 100) : 0;
+        const workerCol = workerHealthPct === 100 ? '#34d399' : workerHealthPct > 70 ? '#fbbf24' : '#f87171';
+        refs.pm2.textContent = `${s.workersOnline}/${s.workersTotal}`;
+        refs.pm2.style.color = workerCol;
+    }
+
+    const pgObj = res ? (res.postgres || {}) : {};
+    const pgActive = pgObj.active || 0;
+    const pgPool = pgObj.idle_pool || 0;
+    const pgTotalUsed = pgObj.total_used !== undefined ? pgObj.total_used : (pgActive + pgPool + (pgObj.idle_tx || 0));
+    const pgMaxConn = pgObj.max_conn || 450;
+    const pgLocalConns = pgObj.local_conns || 0;
+    const isPrimaryCard = node.role === 'primary' || node.isPrimary;
+    if (refs.pg) {
+        if (isPrimaryCard) {
+            const pgPct = pgMaxConn > 0 ? (pgTotalUsed / pgMaxConn) * 100 : 0;
+            const pgCol = pgPct >= 85 ? '#f87171' : pgPct >= 65 ? '#fbbf24' : '#34d399';
+            refs.pg.innerHTML = `<span style="color:${pgCol};">${pgTotalUsed}</span><span style="color:var(--text-muted);">/${pgMaxConn}</span>${pgActive > 0 ? ` <span style="color:#94a3b8; font-weight:500;">(${pgActive} act)</span>` : ''}`;
+        } else {
+            refs.pg.innerHTML = `<span style="color:#60a5fa;">${pgLocalConns}</span> <span style="color:var(--text-muted); font-weight:500;">conn</span>`;
+        }
+    }
+
+    const redisHit = res ? ((res.redis || {}).hit_pct ?? 100) : 100;
+    const redisCol = redisHit >= 80 ? '#34d399' : redisHit >= 45 ? '#fbbf24' : '#f87171';
+    if (refs.redis) { refs.redis.textContent = `${redisHit}%`; refs.redis.style.color = redisCol; }
+
+    const tcpWeb = res ? (res.tcp || {}).web_estab || 0 : 0;
+    const tcpApi = res ? (res.tcp || {}).api_estab || 0 : 0;
+    const redisClients = res ? (res.redis || {}).clients || 0 : 0;
+    if (refs.tcp) refs.tcp.textContent = `${tcpWeb} / ${tcpApi}${redisClients ? `  •  ${redisClients} redis-cli` : ''}`;
+}
+
+function scheduleClusterDetailPatch(node) {
+    clusterDetailDirtyIps.add(node.ip);
+    if (clusterDetailRafPending) return;
+    clusterDetailRafPending = true;
+    requestAnimationFrame(() => {
+        clusterDetailRafPending = false;
+        const ips = Array.from(clusterDetailDirtyIps);
+        clusterDetailDirtyIps.clear();
+        ips.forEach(ip => {
+            const n = clusterDetailNodes.find(x => x.ip === ip);
+            if (n) patchClusterDetailCard(n);
+        });
+    });
+}
+
+function ensureClusterDetailGrid(nodes) {
+    clusterDetailNodes = nodes.slice();
+    const grid = document.getElementById('cluster-detail-grid');
+    if (!grid) return;
+    const currentIps = new Set(nodes.map(n => n.ip));
+    const cachedIps = new Set(Object.keys(clusterDetailCardRefs));
+    let needRebuild = grid.children.length !== nodes.length;
+    if (!needRebuild) {
+        for (const ip of currentIps) { if (!cachedIps.has(ip)) { needRebuild = true; break; } }
+    }
+    if (needRebuild) {
+        grid.innerHTML = '';
+        clusterDetailCardRefs = {};
+        nodes.forEach(node => {
+            const refs = buildClusterDetailCard(node);
+            clusterDetailCardRefs[node.ip] = refs;
+            grid.appendChild(refs.root);
+        });
+    }
+    nodes.forEach(node => patchClusterDetailCard(node));
+}
+
+function refreshOtherClusterNodes(presetId, nodes, activeIp) {
+    if (!nodes || nodes.length <= 1) return;
+    nodes.forEach(node => {
+        if (node.ip === activeIp) return;
+        const targetNodeIp = node.role === 'primary' ? '' : node.ip;
+        fetch(buildServerHealthUrl(presetId, targetNodeIp))
+            .then(r => r.json())
+            .then(nodeRes => {
+                if (nodeRes && nodeRes.success) {
+                    updateClusterSummaryFromResponse(nodeRes);
+                } else {
+                    clusterNodeSummaries[node.ip] = {
+                        loading: false,
+                        ok: false,
+                        role: node.role,
+                        nodeId: node.ip,
+                        cpuPct: 0,
+                        ramPct: 0,
+                        workersOnline: 0,
+                        workersTotal: 0,
+                        fullRes: null
+                    };
+                }
+                scheduleClusterStripUpdate(nodes, activeIp);
+                scheduleClusterDetailPatch(node);
+            })
+            .catch(() => {
+                clusterNodeSummaries[node.ip] = {
+                    loading: false,
+                    ok: false,
+                    role: node.role,
+                    nodeId: node.ip,
+                    cpuPct: 0,
+                    ramPct: 0,
+                    workersOnline: 0,
+                    workersTotal: 0,
+                    fullRes: null
+                };
+                scheduleClusterStripUpdate(nodes, activeIp);
+                scheduleClusterDetailPatch(node);
+            });
+    });
+}
+
+function updateHealthRecordBtn() {
+    const btn = document.getElementById('health-record-btn');
+    if (!btn) return;
+    if (isHealthRecording) {
+        btn.innerHTML = `⏹️ Stop Rekam (${healthRecordedRows.length})`;
+        btn.style.borderColor = 'rgba(239,68,68,0.75)';
+        btn.style.background = 'rgba(239,68,68,0.18)';
+        btn.style.color = '#fecaca';
+    } else {
+        btn.innerHTML = `⏺️ Rekam Log (${healthRecordedRows.length})`;
+        btn.style.borderColor = 'rgba(248,113,113,0.4)';
+        btn.style.background = '';
+        btn.style.color = '#fca5a5';
+    }
+}
+
+function toggleHealthRecording() {
+    isHealthRecording = !isHealthRecording;
+    if (isHealthRecording && healthRecordedRows.length === 0) {
+        refreshHealthMatrixUI(true);
+    }
+    updateHealthRecordBtn();
+}
+
+function recordHealthSnapshot(res) {
+    if (!isHealthRecording || !res || !res.success) return;
+    const workers = res.pm2_workers || [];
+    const apis = workers.filter(w => (w.name || '').includes('absenta-api'));
+    const apiOnline = apis.filter(w => w.status === 'online').length;
+    const apiRestarts = apis.reduce((s, w) => s + (w.restarts || 0), 0);
+    const apiCpu = apis.reduce((s, w) => s + (w.cpu_percent || 0), 0);
+    const apiMemMb = apis.reduce((s, w) => s + (w.memory_mb || 0), 0);
+    const ram = res.ram || {};
+    const load = res.load_avg || {};
+    const redis = res.redis || {};
+    const pg = res.postgres || {};
+    const tcp = res.tcp || {};
+
+    if (healthRecordedRows.length >= MAX_HEALTH_RECORD_ROWS) {
+        healthRecordedRows.shift();
+    }
+
+    healthRecordedRows.push({
+        timestamp: new Date().toISOString(),
+        server_ip: res.server_ip || '',
+        http_code: res.backend_http_code || '000',
+        load_1m: load.m1 || 0,
+        load_5m: load.m5 || 0,
+        ram_used_mb: ram.used_mb || 0,
+        ram_total_mb: ram.total_mb || 0,
+        api_online: apiOnline,
+        api_restarts: apiRestarts,
+        api_cpu_pct: apiCpu,
+        api_mem_mb: apiMemMb,
+        redis_clients: redis.clients || 0,
+        redis_mem_mb: redis.mem_mb || 0,
+        redis_hit_pct: redis.hit_pct ?? 100,
+        pg_active: pg.active || 0,
+        pg_idle_tx: pg.idle_tx || 0,
+        pg_waiting: pg.waiting || 0,
+        tcp_web_estab: tcp.web_estab || 0,
+        tcp_api_estab: tcp.api_estab || 0
+    });
+    updateHealthRecordBtn();
+}
+
+function exportHealthCsv() {
+    if (healthRecordedRows.length === 0) {
+        alert('Belum ada data terekam. Klik "⏺️ Rekam Log" terlebih dahulu selama simulasi berlangsung.');
+        return;
+    }
+    const headers = Object.keys(healthRecordedRows[0]);
+    const lines = [
+        headers.join(','),
+        ...healthRecordedRows.map(row => headers.map(h => JSON.stringify(row[h] ?? '')).join(','))
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    a.href = url;
+    a.download = `absenta-health-simulasi-${ts}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}
 
 function startHealthAutoRefresh() {
     stopHealthAutoRefresh();
+    updateHealthAutoRefreshBtn();
     if (isHealthAutoRefreshEnabled) {
+        const intervalMs = clusterDetailMode ? 3000 : 15000;
         healthAutoRefreshInterval = setInterval(() => {
+            if (document.hidden) return;
             const healthContainer = document.getElementById('health-view-container');
             if (healthContainer && healthContainer.style.display !== 'none') {
                 refreshHealthMatrixUI(true); // true = silent refresh without flashing loader
             } else {
                 stopHealthAutoRefresh();
             }
-        }, 10000);
+        }, intervalMs);
     }
 }
 
@@ -59,14 +521,24 @@ function stopHealthAutoRefresh() {
     }
 }
 
+function updateHealthAutoRefreshBtn() {
+    const btn = document.getElementById('health-auto-refresh-toggle-btn');
+    if (!btn) return;
+    if (!isHealthAutoRefreshEnabled) {
+        btn.innerHTML = '⏸️ Auto-Refresh (Paused)';
+        btn.style.borderColor = 'rgba(239,68,68,0.4)';
+        btn.style.color = '#f87171';
+    } else {
+        const sec = clusterDetailMode ? 3 : 15;
+        btn.innerHTML = `🟢 Auto-Refresh (Live ${sec}s)`;
+        btn.style.borderColor = 'rgba(52,211,153,0.4)';
+        btn.style.color = '#34d399';
+    }
+}
+
 function toggleHealthAutoRefresh() {
     isHealthAutoRefreshEnabled = !isHealthAutoRefreshEnabled;
-    const btn = document.getElementById('health-auto-refresh-toggle-btn');
-    if (btn) {
-        btn.innerHTML = isHealthAutoRefreshEnabled ? '🟢 Auto-Refresh (Live 10s)' : '⏸️ Auto-Refresh (Paused)';
-        btn.style.borderColor = isHealthAutoRefreshEnabled ? 'rgba(52,211,153,0.4)' : 'rgba(239,68,68,0.4)';
-        btn.style.color = isHealthAutoRefreshEnabled ? '#34d399' : '#f87171';
-    }
+    updateHealthAutoRefreshBtn();
     if (isHealthAutoRefreshEnabled) {
         startHealthAutoRefresh();
         refreshHealthMatrixUI();
@@ -74,6 +546,62 @@ function toggleHealthAutoRefresh() {
         stopHealthAutoRefresh();
     }
 }
+
+function getInfraThresholdDisplay(pg, tcp, redis) {
+    const active = pg.active || 0;
+    const pooled = pg.idle_pool || 0;
+    const maxConn = pg.max_conn || 300;
+    const totalUsed = active + pooled;
+    const poolPct = maxConn > 0 ? Math.round((totalUsed / maxConn) * 100) : 0;
+
+    const pgActiveColor = active >= 30 ? '#f87171' : active >= 15 ? '#fbbf24' : '#34d399';
+    const pgPoolColor = poolPct >= 85 ? '#f87171' : poolPct >= 60 ? '#fbbf24' : '#34d399';
+    const pgSubColor = (pg.waiting > 0 || pg.idle_tx > 5) ? '#f87171' : (pg.idle_tx > 0 || poolPct >= 60) ? '#fbbf24' : '#34d399';
+
+    const webColor = tcp.web_estab >= 1500 ? '#f87171' : tcp.web_estab >= 500 ? '#fbbf24' : '#34d399';
+    const apiColor = tcp.api_estab >= 1500 ? '#f87171' : tcp.api_estab >= 500 ? '#fbbf24' : '#34d399';
+
+    return {
+        redisHitColor: redis.hit_pct >= 80 ? '#34d399' : redis.hit_pct >= 45 ? '#fbbf24' : '#f87171',
+        pgValHtml: `<span style="color:${pgActiveColor};">${active}</span> <span style="font-size: 11px; font-weight: 500; color: var(--text-muted);">active</span> <span style="font-size: 12px; color: ${pgPoolColor};">/ ${pooled} pooled</span>`,
+        pgSubColor,
+        pgSubText: `Max: ${maxConn} (${poolPct}%) • Idle Tx: ${pg.idle_tx || 0} • Wait: ${pg.waiting || 0}`,
+        tcpValHtml: `<span style="color:${webColor};">${tcp.web_estab || 0}</span> <span style="font-size: 11px; font-weight: 500; color: var(--text-muted);">Web</span> / <span style="color:${apiColor};">${tcp.api_estab || 0}</span> <span style="font-size: 11px; font-weight: 500; color: var(--text-muted);">API</span>`
+    };
+}
+
+function updateHealthFullscreenBtn(isFullscreen) {
+    const btn = document.getElementById('health-fullscreen-btn');
+    if (btn) {
+        btn.innerHTML = isFullscreen ? '❎ Keluar Fullscreen' : '🖥️ Fokus Fullscreen';
+        btn.style.borderColor = isFullscreen ? 'rgba(248,113,113,0.5)' : 'rgba(139,92,246,0.45)';
+        btn.style.color = isFullscreen ? '#fca5a5' : '#c4b5fd';
+    }
+}
+
+function toggleHealthFullscreen() {
+    const isCurrentlyFocus = document.body.classList.contains('health-fullscreen-focus');
+    if (!isCurrentlyFocus) {
+        document.body.classList.add('health-fullscreen-focus');
+        updateHealthFullscreenBtn(true);
+        if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+            document.documentElement.requestFullscreen().catch(() => {});
+        }
+    } else {
+        document.body.classList.remove('health-fullscreen-focus');
+        updateHealthFullscreenBtn(false);
+        if (document.fullscreenElement && document.exitFullscreen) {
+            document.exitFullscreen().catch(() => {});
+        }
+    }
+}
+
+document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && document.body.classList.contains('health-fullscreen-focus')) {
+        document.body.classList.remove('health-fullscreen-focus');
+        updateHealthFullscreenBtn(false);
+    }
+});
 
 function renderSvgDonut(percent, color, size = 95, strokeWidth = 9, label = '', sublabel = '', domId = '') {
     const radius = (size - strokeWidth) / 2;
@@ -103,22 +631,45 @@ function refreshHealthMatrixUI(isSilent = false) {
     const display = document.getElementById('health-matrix-display');
     if (!select || !display) return;
 
+    const presetId = select.value;
+    if (presetId !== lastHealthPresetId) {
+        lastHealthPresetId = presetId;
+        selectedClusterNodeIp = '';
+        cachedPrimaryLbUpstreams = '';
+        cachedPrimaryIp = '';
+        clusterNodeSummaries = {};
+        clusterDetailMode = false;
+        clearClusterDetailCache();
+        display.removeAttribute('data-health-rendered');
+    }
+
     // If already rendered and this is a silent auto-refresh, use seamless DOM patch
     if (isSilent && display.getAttribute('data-health-rendered') === '1') {
-        const presetId = select.value;
-        fetch('/api/server-health?id=' + encodeURIComponent(presetId))
+        fetch(buildServerHealthUrl(presetId, selectedClusterNodeIp))
         .then(r => r.json())
-        .then(res => { if (res.success) applySeamlessHealthUpdate(res); })
+        .then(res => {
+            if (res.success) {
+                updateClusterSummaryFromResponse(res);
+                applySeamlessHealthUpdate(res);
+                const nodes = parseLbUpstreamNodes(cachedPrimaryLbUpstreams, cachedPrimaryIp || res.server_ip);
+                if (nodes.length > 1) {
+                    scheduleClusterStripUpdate(nodes, res.server_ip);
+                    if (clusterDetailMode) {
+                        ensureClusterDetailGrid(nodes);
+                    }
+                    refreshOtherClusterNodes(presetId, nodes, res.server_ip);
+                }
+            }
+        })
         .catch(() => {});
         return;
     }
 
-    const presetId = select.value;
     if (!isSilent) {
         display.innerHTML = '<div style="color: #6ee7b7; font-family: monospace; text-align: center; padding: 30px;">⏳ Memindai kesehatan Caddy, PM2 workers, dan sistem...</div>';
     }
 
-    fetch('/api/server-health?id=' + encodeURIComponent(presetId))
+    fetch(buildServerHealthUrl(presetId, selectedClusterNodeIp))
     .then(r => r.json())
     .then(res => {
         if (!res.success) {
@@ -129,6 +680,14 @@ function refreshHealthMatrixUI(isSilent = false) {
         }
 
         const caddy = res.caddy || {};
+        const cluster = res.cluster || { role: 'primary', node_id: 'absenta-node-1' };
+        const isSecondaryNode = cluster.role === 'secondary' || cluster.role === 'api-only';
+        if (!selectedClusterNodeIp && !isSecondaryNode) {
+            cachedPrimaryIp = res.server_ip || '';
+            cachedPrimaryLbUpstreams = cluster.lb_upstreams || '';
+        }
+        updateClusterSummaryFromResponse(res);
+        const clusterNodes = parseLbUpstreamNodes(cachedPrimaryLbUpstreams, cachedPrimaryIp || res.server_ip);
         const workers = res.pm2_workers || [];
         const ram = res.ram || {};
         const disk = res.disk || {};
@@ -136,6 +695,63 @@ function refreshHealthMatrixUI(isSilent = false) {
 
         let html = '';
 
+        // SECTION 0: CLUSTER TOPOLOGY & NODE ROLE BANNER
+        const roleBadgeHtml = isSecondaryNode
+            ? '<span style="background: rgba(56,189,248,0.18); border: 1px solid rgba(56,189,248,0.45); color: #38bdf8; padding: 3px 8px; border-radius: 6px; font-weight: 700; font-size: 10.5px;">⚡ SECONDARY API WORKER (SCALE-OUT NODE)</span>'
+            : '<span style="background: rgba(16,185,129,0.18); border: 1px solid rgba(16,185,129,0.45); color: #34d399; padding: 3px 8px; border-radius: 6px; font-weight: 700; font-size: 10.5px;">👑 PRIMARY EDGE &amp; STATE NODE</span>';
+
+        const apiLeaderText = cluster.current_api_leader || 'Menunggu...';
+        const waLeaderText = cluster.current_wa_leader || (isSecondaryNode ? 'Dikelola Primary Node' : 'Standby');
+        const lbUpstreamsText = isSecondaryNode
+            ? 'Diteruskan dari Primary Edge Caddy'
+            : (cluster.lb_upstreams || '127.0.0.1:3003');
+        const zombies = res.zombies || { count: 0, ram_mb: 0, samples: [] };
+        const zombiePillHtml = zombies.count > 0
+            ? `<button type="button" onclick="restartServiceUI('reap_zombies')" title="Klik untuk mematikan proses Node zombie & membersihkan skrip /tmp" style="background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.5);color:#fca5a5;padding:3px 9px;border-radius:6px;font-size:10.5px;font-weight:700;cursor:pointer;">🧹 Bersihkan ${zombies.count} Zombie (${zombies.ram_mb} MB)</button>`
+            : `<button type="button" onclick="restartServiceUI('reap_zombies')" title="Klik untuk menjalankan pembersihan manual proses Node zombie & skrip /tmp" style="background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);color:#34d399;padding:3px 9px;border-radius:6px;font-size:10.5px;font-weight:700;cursor:pointer;">🧹 Zombie: 0 (Bersihkan)</button>`;
+
+        html += `
+            <div class="health-card" style="padding: 10px 14px; margin-bottom: 10px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; border-left: 3px solid ${isSecondaryNode ? '#38bdf8' : '#34d399'};">
+                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    ${roleBadgeHtml}
+                    <span style="font-size: 11.5px; color: #fff; font-weight: 600;">Node ID: <code id="cluster-node-id" style="color: #a78bfa;">${cluster.node_id || 'absenta-node-1'}</code> <span style="color: var(--text-muted);">(${res.server_ip || '127.0.0.1'})</span></span>
+                </div>
+                <div style="display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: 10.5px; color: var(--text-muted);">
+                    <div>👑 API Leader: <code id="cluster-api-leader" style="color: #34d399;">${apiLeaderText}</code></div>
+                    <div>📱 WA Leader: <code id="cluster-wa-leader" style="color: #38bdf8;">${waLeaderText}</code></div>
+                    <div>⚖️ LB Upstreams: <code id="cluster-lb-upstreams" style="color: #fbbf24;">${lbUpstreamsText}</code></div>
+                    <div id="cluster-zombie-wrap">${zombiePillHtml}</div>
+                </div>
+            </div>
+        `;
+
+        if (clusterNodes.length > 1) {
+            const toggleBtnStyle = clusterDetailMode
+                ? 'background:rgba(167,139,250,0.22);border:1px solid rgba(167,139,250,0.6);color:#ddd6fe;'
+                : 'background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.15);color:#cbd5e1;';
+            const stripDisplay = clusterDetailMode ? 'none' : 'grid';
+            const stripSubtitle = clusterDetailMode
+                ? `<div style="font-size:10px; color:var(--text-muted);">Mode detail semua node aktif — klik <b style="color:#ddd6fe;">🔍 Fokus 1 Node</b> untuk kembali ke ringkasan</div>`
+                : `<div style="font-size:10px; color:var(--text-muted);">Klik kartu node untuk inspeksi &amp; kontrol PM2 langsung dalam 1 layar</div>`;
+            html += `
+                <div class="health-card" style="padding: 10px 14px; margin-bottom: 12px; border-left: 3px solid #fbbf24;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:${clusterDetailMode ? '0' : '8px'}; flex-wrap:wrap; gap:6px;">
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                            <div style="font-size:11.5px; font-weight:700; color:#fff;">🌐 Multi-Node Cluster Overview (${clusterNodes.length} Server Load-Balanced)</div>
+                            <button type="button" onclick="toggleClusterDetailMode()" title="Tampilkan/sembunyikan metrik detail semua node sekaligus" style="${toggleBtnStyle} padding:3px 10px; border-radius:6px; font-size:10.5px; font-weight:700; cursor:pointer;">
+                                ${clusterDetailMode ? '🔍 Fokus 1 Node' : '📊 Semua Node Detail'}
+                            </button>
+                        </div>
+                        ${stripSubtitle}
+                    </div>
+                    <div id="cluster-nodes-grid" style="display:${stripDisplay}; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+                        ${renderClusterNodesStripInner(clusterNodes, res.server_ip)}
+                    </div>
+                </div>
+            `;
+        }
+
+        if (!clusterDetailMode || clusterNodes.length <= 1) {
         // Calculate Worker Online Rate %
         const onlineWorkersCount = workers.filter(w => w.status === 'online').length;
         const workerHealthPct = workers.length > 0 ? Math.round((onlineWorkersCount / workers.length) * 100) : 100;
@@ -145,16 +761,16 @@ function refreshHealthMatrixUI(isSilent = false) {
         const diskPct = parseInt(disk.usage_pct || '0', 10);
         const cpuPct = Math.min(100, Math.max(0, cpu.usage_pct || 0));
 
-        // SECTION 1: VISUAL DONUT & PIE CHARTS MINI GRID (1 ROW 5 COLUMNS)
-        html += '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px;">';
+        // SECTION 1: VISUAL DONUT & PIE CHARTS MINI GRID (1 ROW 5 COLUMNS ON DESKTOP)
+        html += '<div class="health-kpi-grid">';
 
         // 1. Worker Health Donut Chart
         const workerColor = workerHealthPct === 100 ? '#34d399' : workerHealthPct > 70 ? '#fbbf24' : '#f87171';
         html += `
-            <div style="background: rgba(15,23,42,0.6); border: 1px solid var(--glass-border); border-radius: 14px; padding: 14px 10px; text-align: center; display: flex; flex-direction: column; justify-content: space-between;">
-                <div style="font-weight: 700; font-size: 12.5px; color: #fff; margin-bottom: 8px;">⚙️ Worker Services</div>
-                ${renderSvgDonut(workerHealthPct, workerColor, 95, 9, `${onlineWorkersCount}/${workers.length} Online`, '', 'donut-worker')}
-                <div style="font-size: 10px; color: var(--text-muted); margin-top: 8px;">
+            <div class="health-card" style="text-align: center; display: flex; flex-direction: column; justify-content: space-between; padding: 10px;">
+                <div style="font-weight: 700; font-size: 12px; color: #fff; margin-bottom: 6px;">⚙️ Worker Services</div>
+                ${renderSvgDonut(workerHealthPct, workerColor, 76, 8, `${onlineWorkersCount}/${workers.length} Online`, '', 'donut-worker')}
+                <div style="font-size: 10px; color: var(--text-muted); margin-top: 6px;">
                     Worker PM2 Daemon
                 </div>
             </div>
@@ -163,10 +779,10 @@ function refreshHealthMatrixUI(isSilent = false) {
         // 2. Total CPU Usage Donut Chart
         const cpuColor = cpuPct < 60 ? '#f59e0b' : cpuPct < 85 ? '#fbbf24' : '#f87171';
         html += `
-            <div style="background: rgba(15,23,42,0.6); border: 1px solid var(--glass-border); border-radius: 14px; padding: 14px 10px; text-align: center; display: flex; flex-direction: column; justify-content: space-between;">
-                <div style="font-weight: 700; font-size: 12.5px; color: #fff; margin-bottom: 8px;">⚡ Total CPU Load</div>
-                ${renderSvgDonut(cpuPct, cpuColor, 95, 9, `${cpuPct}% CPU`, 'Processor', 'donut-cpu')}
-                <div style="font-size: 10px; color: var(--text-muted); margin-top: 8px;">
+            <div class="health-card" style="text-align: center; display: flex; flex-direction: column; justify-content: space-between; padding: 10px;">
+                <div style="font-weight: 700; font-size: 12px; color: #fff; margin-bottom: 6px;">⚡ Total CPU Load</div>
+                ${renderSvgDonut(cpuPct, cpuColor, 76, 8, `${cpuPct}% CPU`, 'Processor', 'donut-cpu')}
+                <div style="font-size: 10px; color: var(--text-muted); margin-top: 6px;">
                     Beban System
                 </div>
             </div>
@@ -175,10 +791,10 @@ function refreshHealthMatrixUI(isSilent = false) {
         // 3. RAM Memory Donut Chart
         const ramColor = ramPct < 70 ? '#60a5fa' : ramPct < 90 ? '#fbbf24' : '#f87171';
         html += `
-            <div style="background: rgba(15,23,42,0.6); border: 1px solid var(--glass-border); border-radius: 14px; padding: 14px 10px; text-align: center; display: flex; flex-direction: column; justify-content: space-between;">
-                <div style="font-weight: 700; font-size: 12.5px; color: #fff; margin-bottom: 8px;">💾 RAM Memory</div>
-                ${renderSvgDonut(ramPct, ramColor, 95, 9, `${ram.used_mb || 0} MB`, `Bebas: ${ram.free_mb || 0} MB`, 'donut-ram')}
-                <div style="font-size: 10px; color: var(--text-muted); margin-top: 8px;">
+            <div class="health-card" style="text-align: center; display: flex; flex-direction: column; justify-content: space-between; padding: 10px;">
+                <div style="font-weight: 700; font-size: 12px; color: #fff; margin-bottom: 6px;">💾 RAM Memory</div>
+                ${renderSvgDonut(ramPct, ramColor, 76, 8, `${ram.used_mb || 0} MB`, `Bebas: ${ram.free_mb || 0} MB`, 'donut-ram')}
+                <div style="font-size: 10px; color: var(--text-muted); margin-top: 6px;">
                     Total: ${ram.total_mb || 0} MB
                 </div>
             </div>
@@ -187,17 +803,19 @@ function refreshHealthMatrixUI(isSilent = false) {
         // 4. Disk Storage Donut Chart
         const diskColor = diskPct < 75 ? '#a78bfa' : diskPct < 90 ? '#fbbf24' : '#f87171';
         html += `
-            <div style="background: rgba(15,23,42,0.6); border: 1px solid var(--glass-border); border-radius: 14px; padding: 14px 10px; text-align: center; display: flex; flex-direction: column; justify-content: space-between;">
-                <div style="font-weight: 700; font-size: 12.5px; color: #fff; margin-bottom: 8px;">💽 Disk Root</div>
-                ${renderSvgDonut(diskPct, diskColor, 95, 9, `${diskPct}% Terpakai`, 'Partisi Root', 'donut-disk')}
-                <div style="font-size: 10px; color: var(--text-muted); margin-top: 8px;">
+            <div class="health-card" style="text-align: center; display: flex; flex-direction: column; justify-content: space-between; padding: 10px;">
+                <div style="font-weight: 700; font-size: 12px; color: #fff; margin-bottom: 6px;">💽 Disk Root</div>
+                ${renderSvgDonut(diskPct, diskColor, 76, 8, `${diskPct}% Terpakai`, 'Partisi Root', 'donut-disk')}
+                <div style="font-size: 10px; color: var(--text-muted); margin-top: 6px;">
                     Status: <span style="color:#34d399; font-weight: 600;">Healthy</span>
                 </div>
             </div>
         `;
 
-        // 5. Reverse Proxy Caddy Control Card
-        const caddyBadge = caddy.active ? '<span class="badge badge-success" style="font-size:10px; padding: 2px 6px;">● RUNNING</span>' : '<span class="badge badge-error" style="font-size:10px; padding: 2px 6px;">🔴 DOWN</span>';
+        // 5. Reverse Proxy Caddy Control Card (Cluster-Role Aware)
+        const caddyBadge = isSecondaryNode
+            ? '<span class="badge badge-info" style="font-size:9.5px; padding: 2px 6px; background: rgba(56,189,248,0.2); color: #38bdf8;">🔗 PRIMARY LB</span>'
+            : (caddy.active ? '<span class="badge badge-success" style="font-size:9.5px; padding: 2px 6px;">● RUNNING</span>' : '<span class="badge badge-error" style="font-size:9.5px; padding: 2px 6px;">🔴 DOWN</span>');
         // Backend HTTP code: 2xx/3xx/401/403 = Online, 000 = Offline, 5xx = Error
         const _bhc = res.backend_http_code || '000';
         const _bhcNum = parseInt(_bhc, 10);
@@ -209,42 +827,80 @@ function refreshHealthMatrixUI(isSilent = false) {
         else if (_bhcNum >= 500) backendStatusHtml = '<span style="color:#f87171;">🔴 HTTP ' + _bhc + ' (Error)</span>';
         else backendStatusHtml = '<span style="color:#fbbf24;">⚠️ HTTP ' + _bhc + '</span>';
         html += `
-            <div style="background: rgba(15,23,42,0.6); border: 1px solid var(--glass-border); border-radius: 14px; padding: 14px 10px; display: flex; flex-direction: column; justify-content: space-between;">
+            <div class="health-card" style="padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between;">
                 <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                        <div style="font-weight: 700; font-size: 12.5px; color: #fff;">🛡️ Proxy Caddy</div>
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                        <div style="font-weight: 700; font-size: 12px; color: #fff;">🛡️ ${isSecondaryNode ? 'Ingress Edge' : 'Proxy Caddy'}</div>
                         ${caddyBadge}
                     </div>
-                    <div style="font-size: 10.5px; color: var(--text-muted); line-height: 1.5; margin-bottom: 8px;">
-                        <div>Listener: ${caddy.ports_bound ? '<span style="color:#34d399;">✅ 80 & 443</span>' : '<span style="color:#fbbf24;">⚠️ Active</span>'}</div>
+                    <div style="font-size: 10.5px; color: var(--text-muted); line-height: 1.5; margin-bottom: 6px;">
+                        <div>Listener: ${isSecondaryNode ? '<span style="color:#38bdf8;">🔗 Via Primary Node</span>' : (caddy.ports_bound ? '<span style="color:#34d399;">✅ 80 & 443</span>' : '<span style="color:#fbbf24;">⚠️ Active</span>')}</div>
                         <div>Backend: ${backendStatusHtml}</div>
                     </div>
                 </div>
-                <button class="btn btn-secondary" style="width: 100%; justify-content: center; padding: 5px 8px; font-size: 10.5px; border-color: rgba(52,211,153,0.4); color: #34d399;" onclick="restartServiceUI('caddy')">🔄 Restart Caddy</button>
+                ${isSecondaryNode
+                    ? '<div style="font-size: 9.5px; color: #38bdf8; text-align: center; padding: 4px; background: rgba(56,189,248,0.08); border-radius: 6px;">Trafik di-load balance dari Primary Edge</div>'
+                    : '<button class="btn btn-secondary" style="width: 100%; justify-content: center; padding: 5px 8px; font-size: 10.5px; border-color: rgba(52,211,153,0.4); color: #34d399;" onclick="restartServiceUI(\'caddy\')">🔄 Restart Caddy</button>'}
             </div>
         `;
 
         html += '</div>'; // end top grid
 
-          // SECTION 2: WORKER MEMORY ALLOCATION BAR GRAPH CHART
+        // SECTION 1B: PLATFORM INFRASTRUCTURE METRICS (LOAD AVG, REDIS, POSTGRESQL, TCP)
+        const load = res.load_avg || { m1: 0, m5: 0, m15: 0 };
+        const redis = res.redis || { online: false, clients: 0, mem_mb: 0, hit_pct: 100 };
+        const pg = res.postgres || { active: 0, idle_pool: 0, idle_tx: 0, waiting: 0, max_conn: 300 };
+        const tcp = res.tcp || { api_estab: 0, web_estab: 0 };
+        const infraStyle = getInfraThresholdDisplay(pg, tcp, redis);
+
+        html += `
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 12px;">
+                <div class="health-card" style="padding: 10px 14px;">
+                    <div style="font-size: 11px; font-weight: 700; color: #fff; margin-bottom: 4px;">⚡ Linux Load Average</div>
+                    <div id="infra-load-val" style="font-family: monospace; font-size: 15px; font-weight: 800; color: ${load.m1 > 8 ? '#f87171' : load.m1 > 4 ? '#fbbf24' : '#34d399'};">${load.m1} <span style="font-size: 11px; font-weight: 500; color: var(--text-muted);">/ ${load.m5} / ${load.m15}</span></div>
+                    <div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">1m / 5m / 15m</div>
+                </div>
+                <div class="health-card" style="padding: 10px 14px;">
+                    <div style="font-size: 11px; font-weight: 700; color: #fff; margin-bottom: 4px;">🧠 Redis Cache CBT</div>
+                    <div id="infra-redis-val" style="font-family: monospace; font-size: 15px; font-weight: 800; color: ${infraStyle.redisHitColor};">${redis.hit_pct}% <span style="font-size: 11px; font-weight: 500; color: var(--text-muted);">Hit</span></div>
+                    <div id="infra-redis-sub" style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">${redis.clients} klien • ${redis.mem_mb} MB RAM</div>
+                </div>
+                <div class="health-card" style="padding: 10px 14px;">
+                    <div style="font-size: 11px; font-weight: 700; color: #fff; margin-bottom: 4px;">🐘 PostgreSQL Pool</div>
+                    <div id="infra-pg-val" style="font-family: monospace; font-size: 15px; font-weight: 800;">${infraStyle.pgValHtml}</div>
+                    <div id="infra-pg-sub" style="font-size: 10px; color: ${infraStyle.pgSubColor}; margin-top: 2px;">${infraStyle.pgSubText}</div>
+                </div>
+                <div class="health-card" style="padding: 10px 14px;">
+                    <div style="font-size: 11px; font-weight: 700; color: #fff; margin-bottom: 4px;">🌐 Koneksi TCP Aktif</div>
+                    <div id="infra-tcp-val" style="font-family: monospace; font-size: 15px; font-weight: 800;">${infraStyle.tcpValHtml}</div>
+                    <div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">ESTABLISHED (:80/443 &amp; :3003)</div>
+                </div>
+            </div>
+        `;
+
+        // SECTION 2: 2-COLUMN ADAPTIVE SPLIT GRID (LEFT: RAM WORKER BARS | RIGHT: PM2 MATRIX TABLE)
+        html += '<div class="health-split-grid">';
+
+        // LEFT COLUMN: WORKER MEMORY ALLOCATION BAR GRAPH CHART
         if (workers.length > 0) {
             const totalRamMb = ram.total_mb > 0 ? ram.total_mb : 11921;
             const maxScaleMb = Math.max(1500, Math.max(...workers.map(w => w.memory_mb || 0)));
 
             html += `
-                <div style="background: rgba(15,23,42,0.6); border: 1px solid var(--glass-border); border-radius: 16px; padding: 20px; margin-top: 10px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
-                        <div>
-                            <h3 style="font-size: 15px; font-weight: 700; color: #fff; margin: 0;">📊 Alokasi Memori RAM Worker</h3>
-                            <p style="font-size: 11.5px; color: var(--text-muted); margin: 2px 0 0 0;">Skala Batas Aman Process: ${maxScaleMb} MB | Total RAM Server: ${totalRamMb} MB</p>
+                <div class="health-card" style="padding: 14px 16px; display: flex; flex-direction: column; justify-content: space-between;">
+                    <div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 6px;">
+                            <div>
+                                <h3 style="font-size: 14px; font-weight: 700; color: #fff; margin: 0;">📊 Alokasi RAM Worker</h3>
+                                <p style="font-size: 10.5px; color: var(--text-muted); margin: 2px 0 0 0;">Batas: ${maxScaleMb} MB | Total: ${totalRamMb} MB ${isSecondaryNode ? '• <span style="color:#38bdf8;">API-Only Worker Node</span>' : ''}</p>
+                            </div>
+                            <div style="font-size: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+                                <span style="color: #34d399;">🟢 &lt;500MB</span>
+                                <span style="color: #fbbf24;">🟡 &gt;500MB</span>
+                                <span style="color: #f87171;">🔴 &gt;1GB</span>
+                            </div>
                         </div>
-                        <div style="font-size: 11px; display: flex; gap: 12px; flex-wrap: wrap;">
-                            <span style="color: #34d399;">🟢 Normal (&lt;500MB)</span>
-                            <span style="color: #fbbf24;">🟡 Warning (&gt;500MB)</span>
-                            <span style="color: #f87171;">🔴 High (&gt;1000MB)</span>
-                        </div>
-                    </div>
-                    <div style="display: flex; flex-direction: column; gap: 10px;">
+                        <div style="display: flex; flex-direction: column; gap: 8px;">
             `;
 
             workers.forEach(w => {
@@ -266,15 +922,15 @@ function refreshHealthMatrixUI(isSilent = false) {
 
                 html += `
                     <div>
-                        <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px;">
-                            <span style="color: #fff; font-weight: 600;">${w.name} <span style="color: var(--text-muted); font-size: 11px;">(#${w.pm_id})</span></span>
+                        <div style="display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 3px;">
+                            <span style="color: #fff; font-weight: 600;">${w.name} <span style="color: var(--text-muted); font-size: 10.5px;">(#${w.pm_id})</span></span>
                             <span id="bar-lbl-${w.pm_id}" style="font-family: monospace; font-weight: 600;">
                                 <span style="color: #fff;">${memMb} MB</span> 
-                                <span style="color: var(--text-muted); font-weight: 400; font-size: 11px;">(${sysRamPct}%)</span>
+                                <span style="color: var(--text-muted); font-weight: 400; font-size: 10.5px;">(${sysRamPct}%)</span>
                                 &nbsp;${statusDot}
                             </span>
                         </div>
-                        <div style="background: rgba(255,255,255,0.06); height: 8px; border-radius: 4px; overflow: hidden;">
+                        <div style="background: rgba(255,255,255,0.06); height: 6px; border-radius: 4px; overflow: hidden;">
                             <div id="bar-${w.pm_id}" style="width: ${barWidthPct}%; background: ${barColor}; height: 100%; border-radius: 4px; transition: width 0.6s ease;"></div>
                         </div>
                     </div>
@@ -282,24 +938,26 @@ function refreshHealthMatrixUI(isSilent = false) {
             });
 
             html += `
+                        </div>
+                        ${isSecondaryNode ? `<div style="margin-top: 10px; padding: 6px 10px; border-radius: 6px; background: rgba(56,189,248,0.08); border: 1px dashed rgba(56,189,248,0.3); font-size: 10px; color: #93c5fd;">ℹ️ Pada <b>Secondary API Worker Node</b>, hanya <code>absenta-api:3003</code> yang dijalankan agar 100% RAM &amp; CPU didedikasikan untuk melayani HTTP/WebSocket. Layanan <code>absenta-redis</code>, <code>absenta-wa-service</code>, dan <code>absenta-web:5175</code> terpusat di Primary Node.</div>` : ''}
                     </div>
                 </div>
             `;
         }
 
-        // SECTION 2: PM2 PROCESSES HEALTH MATRIX TABLE
+        // RIGHT COLUMN: PM2 PROCESSES HEALTH MATRIX TABLE
         html += `
-            <div style="background: rgba(15,23,42,0.6); border: 1px solid var(--glass-border); border-radius: 16px; padding: 20px; margin-top: 10px;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
+            <div class="health-card" style="padding: 14px 16px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
                     <div>
-                        <h3 style="font-size: 16px; font-weight: 700; color: #fff; margin: 0;">⚙️ Matrix PM2 Worker Processes (${workers.length} Layanan)</h3>
-                        <p style="font-size: 12px; color: var(--text-muted); margin: 4px 0 0 0;">Status kesehatan real-time seluruh worker backend/frontend PM2</p>
+                        <h3 style="font-size: 14px; font-weight: 700; color: #fff; margin: 0;">⚙️ Matrix PM2 Worker (${workers.length} Layanan)</h3>
+                        <p style="font-size: 10.5px; color: var(--text-muted); margin: 2px 0 0 0;">Status kesehatan real-time worker backend/frontend</p>
                     </div>
-                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                        <button class="btn btn-secondary" style="padding: 6px 12px; font-size: 11px; border-color: rgba(167,139,250,0.4); color: #a78bfa;" onclick="restartServiceUI('all')">⚡ Restart Semua PM2</button>
-                        <button class="btn btn-secondary" style="padding: 6px 12px; font-size: 11px; border-color: rgba(251,191,36,0.4); color: #fbbf24;" onclick="restartServiceUI('stop_all')">⏹️ Stop Semua PM2</button>
-                        <button class="btn btn-secondary" style="padding: 6px 12px; font-size: 11px; border-color: rgba(248,113,113,0.4); color: #f87171;" onclick="restartServiceUI('delete_all')">🗑️ Delete Semua PM2</button>
-                        <button class="btn btn-secondary" style="padding: 6px 12px; font-size: 11px; border-color: rgba(52,211,153,0.4); color: #34d399;" onclick="restartServiceUI('reset_all')">🧹 Reset Total PM2</button>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                        <button class="btn btn-secondary" style="padding: 5px 9px; font-size: 10.5px; border-color: rgba(167,139,250,0.4); color: #a78bfa;" onclick="restartServiceUI('all')">⚡ Restart Semua</button>
+                        <button class="btn btn-secondary" style="padding: 5px 9px; font-size: 10.5px; border-color: rgba(251,191,36,0.4); color: #fbbf24;" onclick="restartServiceUI('stop_all')">⏹️ Stop</button>
+                        <button class="btn btn-secondary" style="padding: 5px 9px; font-size: 10.5px; border-color: rgba(248,113,113,0.4); color: #f87171;" onclick="restartServiceUI('delete_all')">🗑️ Delete</button>
+                        <button class="btn btn-secondary" style="padding: 5px 9px; font-size: 10.5px; border-color: rgba(52,211,153,0.4); color: #34d399;" onclick="restartServiceUI('reset_all')">🧹 Reset</button>
                     </div>
                 </div>
         `;
@@ -309,17 +967,17 @@ function refreshHealthMatrixUI(isSilent = false) {
         } else {
             html += `
                 <div style="overflow-x: auto;">
-                    <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13px;">
+                    <table class="health-pm2-table">
                         <thead>
-                            <tr style="border-bottom: 1px solid var(--glass-border); color: var(--text-muted); font-size: 11px; text-transform: uppercase;">
-                                <th style="padding: 10px;">Nama Worker</th>
-                                <th style="padding: 10px;">ID</th>
-                                <th style="padding: 10px;">Status</th>
-                                <th style="padding: 10px;">CPU %</th>
-                                <th style="padding: 10px;">Memory (RAM)</th>
-                                <th style="padding: 10px;">Restarts</th>
-                                <th style="padding: 10px;">Uptime</th>
-                                <th style="padding: 10px; text-align: right;">Aksi IT Admin</th>
+                            <tr>
+                                <th>Worker</th>
+                                <th>ID</th>
+                                <th>Status</th>
+                                <th>CPU</th>
+                                <th>RAM</th>
+                                <th>Rst (Crash)</th>
+                                <th>Uptime</th>
+                                <th style="text-align: right;">Aksi</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -327,43 +985,48 @@ function refreshHealthMatrixUI(isSilent = false) {
 
             workers.forEach(w => {
                 const isOnline = w.status === 'online';
-                const statusBadge = isOnline ? '<span style="background: rgba(16,185,129,0.2); color: #34d399; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 11px;">🟢 ONLINE</span>' :
-                                    w.status === 'stopped' ? '<span style="background: rgba(239,68,68,0.2); color: #f87171; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 11px;">🔴 STOPPED</span>' :
-                                    '<span style="background: rgba(251,191,36,0.2); color: #fbbf24; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 11px;">🟡 ' + (w.status || 'ERROR').toUpperCase() + '</span>';
+                const statusBadge = isOnline ? '<span style="background: rgba(16,185,129,0.2); color: #34d399; padding: 2px 6px; border-radius: 4px; font-weight: bold; font-size: 10px;">🟢 ONLINE</span>' :
+                                    w.status === 'stopped' ? '<span style="background: rgba(239,68,68,0.2); color: #f87171; padding: 2px 6px; border-radius: 4px; font-weight: bold; font-size: 10px;">🔴 STOPPED</span>' :
+                                    '<span style="background: rgba(251,191,36,0.2); color: #fbbf24; padding: 2px 6px; border-radius: 4px; font-weight: bold; font-size: 10px;">🟡 ' + (w.status || 'ERROR').toUpperCase() + '</span>';
 
                 let uptimeStr = '-';
                 if (w.uptime_sec > 0) {
                     const sec = w.uptime_sec;
                     if (sec < 60) {
-                        uptimeStr = `${sec} detik`;
+                        uptimeStr = `${sec} dtk`;
                     } else if (sec < 3600) {
                         const mins = Math.floor(sec / 60);
                         const secs = sec % 60;
-                        uptimeStr = `${mins} mnt ${secs} dtk`;
+                        uptimeStr = `${mins}m ${secs}d`;
                     } else if (sec < 86400) {
                         const hrs = Math.floor(sec / 3600);
                         const mins = Math.floor((sec % 3600) / 60);
-                        uptimeStr = `${hrs} jam ${mins} mnt`;
+                        uptimeStr = `${hrs}j ${mins}m`;
                     } else {
                         const days = Math.floor(sec / 86400);
                         const hrs = Math.floor((sec % 86400) / 3600);
-                        uptimeStr = `${days} hari ${hrs} jam`;
+                        uptimeStr = `${days}h ${hrs}j`;
                     }
                 }
 
+                const unstable = w.unstable_restarts || 0;
+                const rstBadge = unstable > 0
+                    ? `<span style="color:#f87171; font-weight:700;">${w.restarts}x (${unstable} crash)</span>`
+                    : `<span style="color:var(--text-muted);" title="Total reload/restart: ${w.restarts}x | Unstable crash: 0">${w.restarts}x <span style="color:#34d399; font-size:10px;">(0⚠️)</span></span>`;
+
                 html += `
-                    <tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">
-                        <td style="padding: 12px 10px; font-weight: 600; color: #fff;">${w.name}</td>
-                        <td style="padding: 12px 10px; color: var(--text-muted); font-family: monospace;">#${w.pm_id}</td>
-                        <td style="padding: 12px 10px;">${statusBadge}</td>
-                        <td id="td-cpu-${w.pm_id}" style="padding: 12px 10px; font-family: monospace;">${w.cpu_percent}%</td>
-                        <td id="td-mem-${w.pm_id}" style="padding: 12px 10px; font-family: monospace; color: #a78bfa;">${w.memory_mb} MB</td>
-                        <td style="padding: 12px 10px; font-family: monospace; color: ${w.restarts > 5 ? '#f87171' : 'inherit'};">${w.restarts}x</td>
-                        <td id="td-uptime-${w.pm_id}" style="padding: 12px 10px; color: var(--text-muted);">${uptimeStr}</td>
-                        <td style="padding: 12px 10px; text-align: right; white-space: nowrap;">
-                            <button class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px; margin-right: 4px; border-color: rgba(167,139,250,0.4); color: #a78bfa;" onclick="openPM2LogFromHealthUI('${w.name}', '${w.pm_id}')">📜 Log</button>
-                            <button class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px; margin-right: 4px;" onclick="restartServiceUI('${w.name}')">🔄 Restart</button>
-                            <button class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px; border-color: rgba(248,113,113,0.4); color: #f87171;" onclick="restartServiceUI('delete:${w.name}')">🗑️ Delete</button>
+                    <tr>
+                        <td style="font-weight: 600; color: #fff;">${w.name}</td>
+                        <td style="color: var(--text-muted); font-family: monospace;">#${w.pm_id}</td>
+                        <td>${statusBadge}</td>
+                        <td id="td-cpu-${w.pm_id}" style="font-family: monospace;">${w.cpu_percent}%</td>
+                        <td id="td-mem-${w.pm_id}" style="font-family: monospace; color: #a78bfa;">${w.memory_mb} MB</td>
+                        <td style="font-family: monospace; white-space: nowrap;">${rstBadge}</td>
+                        <td id="td-uptime-${w.pm_id}" style="color: var(--text-muted); white-space: nowrap;">${uptimeStr}</td>
+                        <td style="text-align: right; white-space: nowrap;">
+                            <button class="btn btn-secondary" style="padding: 3px 7px; font-size: 10.5px; margin-right: 3px; border-color: rgba(167,139,250,0.4); color: #a78bfa;" onclick="openPM2LogFromHealthUI('${w.name}', '${w.pm_id}')">📜 Log</button>
+                            <button class="btn btn-secondary" style="padding: 3px 7px; font-size: 10.5px; margin-right: 3px;" onclick="restartServiceUI('${w.name}')">🔄</button>
+                            <button class="btn btn-secondary" style="padding: 3px 7px; font-size: 10.5px; border-color: rgba(248,113,113,0.4); color: #f87171;" onclick="restartServiceUI('delete:${w.name}')">🗑️</button>
                         </td>
                     </tr>
                 `;
@@ -376,10 +1039,22 @@ function refreshHealthMatrixUI(isSilent = false) {
             `;
         }
 
-        html += '</div>';
+        html += '</div></div>'; // end right card + health-split-grid
+        } else {
+            html += `
+                <div id="cluster-detail-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; margin-bottom:12px;"></div>
+            `;
+        }
 
         display.innerHTML = html;
         display.setAttribute('data-health-rendered', '1');
+        if (clusterDetailMode && clusterNodes.length > 1) {
+            ensureClusterDetailGrid(clusterNodes);
+        }
+        recordHealthSnapshot(res);
+        if (clusterNodes.length > 1) {
+            refreshOtherClusterNodes(presetId, clusterNodes, res.server_ip);
+        }
     })
     .catch(err => {
         if (!isSilent) {
@@ -475,6 +1150,51 @@ function applySeamlessHealthUpdate(res) {
     const ramSub = document.getElementById('donut-ram-sub');
     if (ramSub) ramSub.textContent = (ram.used_mb || 0) + ' MB';
 
+    const load = res.load_avg || { m1: 0, m5: 0, m15: 0 };
+    const redis = res.redis || { clients: 0, mem_mb: 0, hit_pct: 100 };
+    const pg = res.postgres || { active: 0, idle_pool: 0, idle_tx: 0, waiting: 0, max_conn: 300 };
+    const tcp = res.tcp || { api_estab: 0, web_estab: 0 };
+    const infraStyle = getInfraThresholdDisplay(pg, tcp, redis);
+
+    const loadEl = document.getElementById('infra-load-val');
+    if (loadEl) {
+        loadEl.style.color = load.m1 > 8 ? '#f87171' : load.m1 > 4 ? '#fbbf24' : '#34d399';
+        loadEl.innerHTML = `${load.m1} <span style="font-size: 11px; font-weight: 500; color: var(--text-muted);">/ ${load.m5} / ${load.m15}</span>`;
+    }
+    const redisEl = document.getElementById('infra-redis-val');
+    if (redisEl) {
+        redisEl.style.color = infraStyle.redisHitColor;
+        redisEl.innerHTML = `${redis.hit_pct}% <span style="font-size: 11px; font-weight: 500; color: var(--text-muted);">Hit</span>`;
+    }
+    const redisSubEl = document.getElementById('infra-redis-sub');
+    if (redisSubEl) redisSubEl.textContent = `${redis.clients} klien • ${redis.mem_mb} MB RAM`;
+    const pgEl = document.getElementById('infra-pg-val');
+    if (pgEl) pgEl.innerHTML = infraStyle.pgValHtml;
+    const pgSubEl = document.getElementById('infra-pg-sub');
+    if (pgSubEl) {
+        pgSubEl.style.color = infraStyle.pgSubColor;
+        pgSubEl.textContent = infraStyle.pgSubText;
+    }
+    const tcpEl = document.getElementById('infra-tcp-val');
+    if (tcpEl) tcpEl.innerHTML = infraStyle.tcpValHtml;
+
+    if (res.cluster) {
+        const apiL = document.getElementById('cluster-api-leader');
+        if (apiL && res.cluster.current_api_leader) apiL.textContent = res.cluster.current_api_leader;
+        const waL = document.getElementById('cluster-wa-leader');
+        if (waL && res.cluster.current_wa_leader) waL.textContent = res.cluster.current_wa_leader;
+        const lbU = document.getElementById('cluster-lb-upstreams');
+        if (lbU && res.cluster.lb_upstreams) lbU.textContent = res.cluster.lb_upstreams;
+    }
+    const zWrap = document.getElementById('cluster-zombie-wrap');
+    if (zWrap && res.zombies) {
+        zWrap.innerHTML = res.zombies.count > 0
+            ? `<button type="button" onclick="restartServiceUI('reap_zombies')" title="Klik untuk mematikan proses Node zombie & membersihkan skrip /tmp" style="background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.5);color:#fca5a5;padding:3px 9px;border-radius:6px;font-size:10.5px;font-weight:700;cursor:pointer;">🧹 Bersihkan ${res.zombies.count} Zombie (${res.zombies.ram_mb} MB)</button>`
+            : `<button type="button" onclick="restartServiceUI('reap_zombies')" title="Klik untuk menjalankan pembersihan manual proses Node zombie & skrip /tmp" style="background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);color:#34d399;padding:3px 9px;border-radius:6px;font-size:10.5px;font-weight:700;cursor:pointer;">🧹 Zombie: 0 (Bersihkan)</button>`;
+    }
+
+    recordHealthSnapshot(res);
+
     workers.forEach(w => {
         const barEl = document.getElementById(`bar-${w.pm_id}`);
         const labelEl = document.getElementById(`bar-lbl-${w.pm_id}`);
@@ -512,13 +1232,20 @@ function restartServiceUI(serviceName) {
     if (serviceName === 'stop_all') actionLabel = 'MENGHENTIKAN (STOP) seluruh worker PM2';
     else if (serviceName === 'delete_all') actionLabel = 'MENGHAPUS (DELETE) seluruh worker PM2 untuk pembersihan ID menggantung';
     else if (serviceName === 'reset_all') actionLabel = 'RESET TOTAL seluruh daemon PM2';
+    else if (serviceName === 'reap_zombies') actionLabel = 'membersihkan seluruh proses Node.js zombie non-PM2 yang menggantung';
 
-    if (!confirm(`Apakah Anda yakin ingin ${actionLabel} pada server ini?`)) return;
+    const nodeTargetLabel = selectedClusterNodeIp ? `node ${selectedClusterNodeIp}` : 'server ini';
+    if (!confirm(`Apakah Anda yakin ingin ${actionLabel} pada ${nodeTargetLabel}?`)) return;
 
     const display = document.getElementById('health-matrix-display');
-    if (display) display.innerHTML = `<div style="color: #fbbf24; font-family: monospace; text-align: center; padding: 30px;">⏳ Melakukan eksekusi '${serviceName}' pada server VPS...</div>`;
+    if (display) display.innerHTML = `<div style="color: #fbbf24; font-family: monospace; text-align: center; padding: 30px;">⏳ Melakukan eksekusi '${serviceName}' pada ${nodeTargetLabel}...</div>`;
 
-    fetch('/api/restart-service?id=' + encodeURIComponent(presetId) + '&service=' + encodeURIComponent(serviceName))
+    let restartUrl = '/api/restart-service?id=' + encodeURIComponent(presetId) + '&service=' + encodeURIComponent(serviceName);
+    if (selectedClusterNodeIp) {
+        restartUrl += '&nodeIp=' + encodeURIComponent(selectedClusterNodeIp);
+    }
+
+    fetch(restartUrl)
     .then(r => r.json())
     .then(res => {
         if (res.success) {

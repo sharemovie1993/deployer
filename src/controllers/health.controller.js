@@ -84,8 +84,9 @@ function handleServerHealth(req, res, parsedUrl) {
         '(redis-cli info 2>/dev/null || redis-cli -u "$ENV_REDIS" info 2>/dev/null) | grep -E "^(connected_clients|used_memory:|keyspace_hits|keyspace_misses)" || true',
         'echo "=== PG_INFO ==="',
         'PG_SQL="SELECT count(*) FILTER (WHERE state=\'active\'), count(*) FILTER (WHERE state=\'idle\'), count(*) FILTER (WHERE state=\'idle in transaction\'), count(*) FILTER (WHERE wait_event_type IS NOT NULL AND state=\'active\'), current_setting(\'max_connections\')::int FROM pg_stat_activity WHERE datname IS NOT NULL AND pid <> pg_backend_pid();"',
-        'PG_OUT=$( ( [ -n "$ENV_DB" ] && psql "$ENV_DB" -At -F"," -c "$PG_SQL" 2>/dev/null ) || sudo -n -u postgres psql -At -F"," -c "$PG_SQL" 2>/dev/null || echo "0,0,0,0,300" )',
-        'echo "$PG_OUT"',
+        'PG_OUT=$( ( [ -n "$ENV_DB" ] && psql "$ENV_DB" -At -F"," -c "$PG_SQL" 2>/dev/null ) || sudo -n -u postgres psql -At -F"," -c "$PG_SQL" 2>/dev/null || echo "0,0,0,0,450" )',
+        'LOCAL_DB_CONNS=$(ss -Htn state established "( dport = :5432 or dport = :6432 )" 2>/dev/null | wc -l)',
+        'echo "${PG_OUT},${LOCAL_DB_CONNS:-0}"',
         'echo "=== TCP_INFO ==="',
         'echo "$(ss -Htn state established "( sport = :${B_PORT} or dport = :${B_PORT} )" 2>/dev/null | wc -l),$(ss -Htn state established "( sport = :80 or sport = :443 or sport = :${F_PORT} )" 2>/dev/null | wc -l)"',
         'echo "=== ZOMBIE_NODE_INFO ==="',
@@ -212,16 +213,21 @@ function handleServerHealth(req, res, parsedUrl) {
             };
         }
 
-        let pgSummary = { active: 0, idle_pool: 0, idle_tx: 0, waiting: 0, max_conn: 300 };
-        const pgMatch = stdout.match(/=== PG_INFO ===\s*(\d+),(\d+),(\d+)(?:,(\d+))?(?:,(\d+))?/);
+        let pgSummary = { active: 0, idle_pool: 0, idle_tx: 0, waiting: 0, max_conn: 450, total_used: 0, local_conns: 0 };
+        const pgMatch = stdout.match(/=== PG_INFO ===\s*(\d+),(\d+),(\d+)(?:,(\d+))?(?:,(\d+))?(?:,(\d+))?/);
         if (pgMatch) {
             if (pgMatch[4] !== undefined) {
+                const active = parseInt(pgMatch[1], 10) || 0;
+                const idlePool = parseInt(pgMatch[2], 10) || 0;
+                const idleTx = parseInt(pgMatch[3], 10) || 0;
                 pgSummary = {
-                    active: parseInt(pgMatch[1], 10) || 0,
-                    idle_pool: parseInt(pgMatch[2], 10) || 0,
-                    idle_tx: parseInt(pgMatch[3], 10) || 0,
+                    active,
+                    idle_pool: idlePool,
+                    idle_tx: idleTx,
                     waiting: parseInt(pgMatch[4], 10) || 0,
-                    max_conn: parseInt(pgMatch[5], 10) || 300
+                    max_conn: parseInt(pgMatch[5], 10) || 450,
+                    total_used: active + idlePool + idleTx,
+                    local_conns: parseInt(pgMatch[6], 10) || 0
                 };
             } else {
                 pgSummary = {
