@@ -199,60 +199,110 @@ function patchDonutRef(refs, percent, color) {
     if (refs.pct) refs.pct.textContent = p + '%';
 }
 
+function ensureClusterTopologyStyles() {
+    if (document.getElementById('cluster-topo-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'cluster-topo-styles';
+    style.textContent = `
+        @keyframes clusterCableFlow {
+            from { stroke-dashoffset: 32; }
+            to { stroke-dashoffset: 0; }
+        }
+        .cluster-cable-pulse {
+            animation: clusterCableFlow 1.15s linear infinite;
+        }
+        .cluster-primary-hub {
+            background: linear-gradient(135deg, rgba(16,185,129,0.12) 0%, rgba(15,23,42,0.92) 70%);
+            border: 1.5px solid rgba(52,211,153,0.7) !important;
+            box-shadow: 0 0 24px rgba(16,185,129,0.16);
+        }
+        .cluster-worker-node {
+            background: linear-gradient(180deg, rgba(30,41,59,0.72) 0%, rgba(15,23,42,0.9) 100%);
+            border: 1px solid rgba(56,189,248,0.42) !important;
+        }
+    `;
+    document.head.appendChild(style);
+}
+
 function buildClusterDetailCard(node) {
     const ipKey = node.ip;
     const isPrimary = node.role === 'primary';
-    const borderCol = isPrimary ? '#34d399' : '#38bdf8';
     const roleTag = isPrimary
-        ? '<span style="font-size:9px; font-weight:700; color:#34d399; background:rgba(16,185,129,0.16); padding:2px 6px; border-radius:4px;">👑 PRIMARY</span>'
-        : '<span style="font-size:9px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.16); padding:2px 6px; border-radius:4px;">⚡ SECONDARY</span>';
+        ? '<span style="font-size:9.5px; font-weight:800; color:#34d399; background:rgba(16,185,129,0.18); border:1px solid rgba(52,211,153,0.35); padding:2px 8px; border-radius:99px;">👑 PRIMARY HUB • DB + LB + REDIS</span>'
+        : '<span style="font-size:9px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.28); padding:2px 7px; border-radius:99px;">⚡ WORKER NODE</span>';
 
     const safeIp = ipKey.replace(/\./g, '_');
     const card = document.createElement('div');
-    card.className = 'health-card';
-    card.style.cssText = `padding:10px 12px; border:1.5px solid ${borderCol};`;
-    const redisBlock = isPrimary ? `
-            <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px;">
-                <div style="color:var(--text-muted); font-size:9px;">REDIS HIT</div>
-                <div class="cd-redis" style="color:#34d399; font-weight:800;">-</div>
-            </div>` : '';
+    card.className = `health-card ${isPrimary ? 'cluster-primary-hub' : 'cluster-worker-node'}`;
+    card.style.cssText = isPrimary ? 'padding:12px 16px;' : 'padding:10px 12px;';
 
-    card.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-            ${roleTag}
-            <span class="cd-status" style="font-size:10px; color:#94a3b8;">⏳ Memindai...</span>
-        </div>
-        <div style="font-size:12px; font-weight:700; color:#fff; font-family:monospace;">${ipKey}</div>
-        <div class="cd-nodeid" style="font-size:10px; color:var(--text-muted); margin-bottom:8px;">Menunggu telemetri node...</div>
-        <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:4px; margin-bottom:8px;">
-            ${renderSvgDonut(0, '#f59e0b', 56, 6, '0%', 'CPU', `cd-cpu-${safeIp}`)}
-            ${renderSvgDonut(0, '#60a5fa', 56, 6, '0%', 'RAM', `cd-ram-${safeIp}`)}
-            ${renderSvgDonut(0, '#a78bfa', 56, 6, '0%', 'Disk', `cd-disk-${safeIp}`)}
-        </div>
-        <div style="display:grid; grid-template-columns:repeat(2,1fr); gap:6px; font-size:10px; font-family:monospace;">
-            <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px;">
-                <div style="color:var(--text-muted); font-size:9px;">BEBAN CPU (1m)</div>
-                <div class="cd-load" style="color:#34d399; font-weight:800;">-</div>
+    if (isPrimary) {
+        card.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px; flex-wrap:wrap;">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    ${roleTag}
+                    <span style="font-size:13px; font-weight:800; color:#fff; font-family:monospace;">${ipKey}</span>
+                    <span class="cd-nodeid" style="font-size:10px; color:var(--text-muted);">Menunggu telemetri...</span>
+                </div>
+                <span class="cd-status" style="font-size:10.5px; color:#94a3b8;">⏳ Memindai...</span>
             </div>
-            <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px;">
-                <div style="color:var(--text-muted); font-size:9px;">WORKER AKTIF</div>
-                <div class="cd-pm2" style="color:#34d399; font-weight:800;">-</div>
+            <div style="display:grid; grid-template-columns:auto 1fr; gap:14px; align-items:center;">
+                <div style="display:flex; gap:8px; align-items:center;">
+                    ${renderSvgDonut(0, '#f59e0b', 54, 6, '0%', 'CPU', `cd-cpu-${safeIp}`)}
+                    ${renderSvgDonut(0, '#60a5fa', 54, 6, '0%', 'RAM', `cd-ram-${safeIp}`)}
+                    ${renderSvgDonut(0, '#a78bfa', 54, 6, '0%', 'Disk', `cd-disk-${safeIp}`)}
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(2,1fr); gap:6px; font-size:10.5px; font-family:monospace;">
+                    <div style="background:rgba(255,255,255,0.04); padding:5px 8px; border-radius:6px;">
+                        <div style="color:var(--text-muted); font-size:8.5px;">BEBAN &amp; WORKER</div>
+                        <div><span class="cd-load" style="color:#34d399; font-weight:800;">-</span> <span style="color:var(--text-muted);">•</span> <span class="cd-pm2" style="color:#34d399; font-weight:700;">-</span></div>
+                    </div>
+                    <div style="background:rgba(255,255,255,0.04); padding:5px 8px; border-radius:6px;">
+                        <div class="cd-pg-label" style="color:var(--text-muted); font-size:8.5px;">DATABASE</div>
+                        <div class="cd-pg" style="color:#fff; font-weight:800;">-</div>
+                    </div>
+                    <div style="background:rgba(255,255,255,0.04); padding:5px 8px; border-radius:6px;">
+                        <div style="color:var(--text-muted); font-size:8.5px;">PERANGKAT &amp; API</div>
+                        <div class="cd-tcp" style="color:#fff; font-weight:800;">-</div>
+                    </div>
+                    <div style="background:rgba(255,255,255,0.04); padding:5px 8px; border-radius:6px;">
+                        <div style="color:var(--text-muted); font-size:8.5px;">CACHE REDIS • VERSI</div>
+                        <div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><span class="cd-redis" style="color:#34d399; font-weight:800;">-</span> <span style="color:var(--text-muted);">•</span> <span class="cd-git" style="color:#a78bfa; font-weight:700;">-</span></div>
+                    </div>
+                </div>
             </div>
-            <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px; grid-column:${isPrimary ? '' : 'span 2'};">
-                <div class="cd-pg-label" style="color:var(--text-muted); font-size:9px;">${isPrimary ? 'DATABASE' : 'JALUR DATABASE'}</div>
-                <div class="cd-pg" style="color:#fff; font-weight:800;">-</div>
+        `;
+    } else {
+        card.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                ${roleTag}
+                <span class="cd-status" style="font-size:10px; color:#94a3b8;">⏳ Memindai...</span>
             </div>
-            ${redisBlock}
-            <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px; grid-column:span 2;">
-                <div class="cd-tcp-label" style="color:var(--text-muted); font-size:9px;">${isPrimary ? 'PERANGKAT &amp; LAYANAN AKTIF' : 'TRAFIK DILAYANI NODE INI'}</div>
-                <div class="cd-tcp" style="color:#fff; font-weight:800;">-</div>
+            <div style="display:flex; align-items:baseline; justify-content:space-between; gap:6px; margin-bottom:6px;">
+                <span style="font-size:12px; font-weight:800; color:#fff; font-family:monospace;">${ipKey}</span>
+                <span class="cd-nodeid" style="font-size:9.5px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Menunggu...</span>
             </div>
-            <div style="background:rgba(255,255,255,0.04); padding:4px 6px; border-radius:5px; grid-column:span 2;">
-                <div style="color:var(--text-muted); font-size:9px;">VERSI KODE (GIT)</div>
-                <div class="cd-git" style="color:#cbd5e1; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</div>
+            <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:4px; margin-bottom:8px;">
+                ${renderSvgDonut(0, '#f59e0b', 50, 5, '0%', 'CPU', `cd-cpu-${safeIp}`)}
+                ${renderSvgDonut(0, '#60a5fa', 50, 5, '0%', 'RAM', `cd-ram-${safeIp}`)}
+                ${renderSvgDonut(0, '#a78bfa', 50, 5, '0%', 'Disk', `cd-disk-${safeIp}`)}
             </div>
-        </div>
-    `;
+            <div style="display:flex; flex-direction:column; gap:4px; font-size:10px; font-family:monospace;">
+                <div style="display:flex; justify-content:space-between; background:rgba(255,255,255,0.035); padding:3px 6px; border-radius:4px;">
+                    <span style="color:var(--text-muted);">Beban / Worker</span>
+                    <span><span class="cd-load" style="color:#34d399; font-weight:800;">-</span> • <span class="cd-pm2" style="color:#34d399; font-weight:700;">-</span></span>
+                </div>
+                <div style="display:flex; justify-content:space-between; background:rgba(255,255,255,0.035); padding:3px 6px; border-radius:4px;">
+                    <span style="color:var(--text-muted);">Dilayani</span>
+                    <span class="cd-tcp" style="color:#fff; font-weight:700;">-</span>
+                </div>
+                <div style="display:flex; justify-content:space-between; gap:6px; background:rgba(255,255,255,0.035); padding:3px 6px; border-radius:4px;">
+                    <span class="cd-pg" style="color:#60a5fa; font-weight:700;">-</span>
+                    <span class="cd-git" style="color:#a78bfa; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</span>
+                </div>
+            </div>
+        `;
+    }
 
     const q = (sel) => card.querySelector(sel);
     return {
@@ -306,7 +356,7 @@ function patchClusterDetailCard(node) {
     if (refs.pm2) {
         const workerHealthPct = s.workersTotal > 0 ? Math.round((s.workersOnline / s.workersTotal) * 100) : 0;
         const workerCol = workerHealthPct === 100 ? '#34d399' : workerHealthPct > 70 ? '#fbbf24' : '#f87171';
-        refs.pm2.textContent = `${s.workersOnline}/${s.workersTotal} Online`;
+        refs.pm2.textContent = `${s.workersOnline}/${s.workersTotal}`;
         refs.pm2.style.color = workerCol;
     }
 
@@ -319,21 +369,19 @@ function patchClusterDetailCard(node) {
     const pgLocalConns = pgObj.local_conns || 0;
     const isPrimaryCard = node.role === 'primary' || node.isPrimary;
     if (refs.pgLabel) {
-        refs.pgLabel.textContent = isPrimaryCard
-            ? (pgbObj.active ? 'DATABASE (PGBOUNCER)' : 'DATABASE (LANGSUNG)')
-            : 'JALUR DATABASE NODE';
+        refs.pgLabel.textContent = pgbObj.active ? 'DATABASE (PGBOUNCER)' : 'DATABASE (LANGSUNG)';
     }
     if (refs.pg) {
         if (isPrimaryCard) {
             const pgPct = pgMaxConn > 0 ? (pgTotalUsed / pgMaxConn) * 100 : 0;
             const pgCol = pgPct >= 85 ? '#f87171' : pgPct >= 65 ? '#fbbf24' : '#34d399';
-            const pgbBadge = pgbObj.active ? ` <span style="color:#34d399; font-size:9px; font-weight:700;">• ${pgbObj.clients || 0} jalur (:6432)</span>` : '';
+            const pgbBadge = pgbObj.active ? ` <span style="color:#34d399; font-size:9px; font-weight:700;">• ${pgbObj.clients || 0} jalur</span>` : '';
             refs.pg.innerHTML = `<span style="color:${pgCol};">${pgTotalUsed}</span><span style="color:var(--text-muted);">/${pgMaxConn}</span>${pgbBadge}`;
         } else {
             const portBadge = pgbObj.db_port === '6432'
-                ? ` <span style="color:#34d399; font-size:9px; font-weight:700;">via PgBouncer</span>`
-                : ` <span style="color:#94a3b8; font-size:9px; font-weight:600;">langsung :${pgbObj.db_port || '5432'}</span>`;
-            refs.pg.innerHTML = `<span style="color:#60a5fa;">${pgLocalConns}</span> <span style="color:var(--text-muted); font-weight:500;">koneksi</span> ${portBadge}`;
+                ? `<span style="color:#34d399;">PgBouncer :6432</span>`
+                : `<span style="color:#94a3b8;">Direct :${pgbObj.db_port || '5432'}</span>`;
+            refs.pg.innerHTML = `${pgLocalConns} DB • ${portBadge}`;
         }
     }
 
@@ -341,7 +389,7 @@ function patchClusterDetailCard(node) {
     const redisClients = res ? (res.redis || {}).clients || 0 : 0;
     const redisCol = redisHit >= 80 ? '#34d399' : redisHit >= 45 ? '#fbbf24' : '#f87171';
     if (refs.redis) {
-        refs.redis.innerHTML = `${redisHit}%${redisClients ? ` <span style="color:#94a3b8; font-size:9px; font-weight:500;">• ${redisClients} klien</span>` : ''}`;
+        refs.redis.innerHTML = `${redisHit}%${redisClients ? ` <span style="color:#94a3b8; font-size:9px; font-weight:500;">(${redisClients})</span>` : ''}`;
         refs.redis.style.color = redisCol;
     }
 
@@ -349,9 +397,9 @@ function patchClusterDetailCard(node) {
     const tcpApi = res ? (res.tcp || {}).api_estab || 0 : 0;
     if (refs.tcp) {
         if (isPrimaryCard) {
-            refs.tcp.innerHTML = `<span style="color:#38bdf8;">${tcpWeb}</span> <span style="color:var(--text-muted); font-weight:500;">perangkat/web</span> • <span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">koneksi API</span>`;
+            refs.tcp.innerHTML = `<span style="color:#38bdf8;">${tcpWeb}</span> <span style="color:var(--text-muted); font-weight:500;">web</span> • <span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">API</span>`;
         } else {
-            refs.tcp.innerHTML = `<span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">koneksi API dilayani node ini</span>`;
+            refs.tcp.innerHTML = `<span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">koneksi API</span>`;
         }
     }
 
@@ -359,8 +407,7 @@ function patchClusterDetailCard(node) {
     if (refs.git) {
         if (gitObj.hash) {
             const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-            const shortMsg = gitObj.subject ? ` — ${gitObj.subject}` : '';
-            refs.git.innerHTML = `<span style="color:#a78bfa;">${esc(gitObj.hash)}</span>${gitObj.rel_time ? ` <span style="color:var(--text-muted); font-weight:500;">(${esc(gitObj.rel_time)})</span>` : ''}<span style="color:#94a3b8; font-weight:400;">${esc(shortMsg)}</span>`;
+            refs.git.innerHTML = `<span style="color:#a78bfa;">${esc(gitObj.hash)}</span>`;
             refs.git.title = `${gitObj.hash} (${gitObj.rel_time}) ${gitObj.subject || ''}`.trim();
         } else {
             refs.git.textContent = '-';
