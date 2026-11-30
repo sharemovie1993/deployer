@@ -355,6 +355,7 @@ function patchClusterDetailCard(node) {
     }
 
     const isOnline = Boolean(s.ok);
+    const res = s.fullRes;
     if (!isPrimaryCard && refs.root) {
         refs.root.classList.toggle('cluster-worker-offline', !isOnline);
         refs.root.classList.toggle('cluster-worker-node', isOnline);
@@ -444,7 +445,6 @@ function patchClusterDetailCard(node) {
 
     const cpuCol = s.cpuPct > 85 ? '#f87171' : s.cpuPct > 65 ? '#fbbf24' : '#f59e0b';
     const ramCol = s.ramPct > 85 ? '#f87171' : s.ramPct > 70 ? '#fbbf24' : '#60a5fa';
-    const res = s.fullRes;
     const diskPct = res ? parseInt((res.disk || {}).usage_pct || '0', 10) : 0;
     const diskCol = diskPct < 75 ? '#a78bfa' : diskPct < 90 ? '#fbbf24' : '#f87171';
 
