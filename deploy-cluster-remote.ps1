@@ -286,7 +286,7 @@ foreach ($nIp in $AllNodes) {
 }
 $ClusterSubnets = $ClusterSubnets | Select-Object -Unique
 $SubnetsJoined = $ClusterSubnets -join " "
-$DynamicPortList = "$PgPort,$RedisPort,$S3Port,$BackendPort,$FrontendPort"
+$DynamicPortList = "$PgPort,6432,$RedisPort,$S3Port,$BackendPort,$FrontendPort"
 
 if (-not $SwitchOnly) {
     # ── FASE 2: SHARED STATE NODE READINESS ($DbNode) ────────────────────────
@@ -557,15 +557,19 @@ if ! echo '$SudoPass' | sudo -S diff -q "`$INI_TMP" /etc/pgbouncer/pgbouncer.ini
 fi
 rm -f "`$INI_TMP"
 
+for SUBNET in $SubnetsJoined; do
+    echo '$SudoPass' | sudo -S ufw allow from "`$SUBNET" to any port 6432 proto tcp comment 'Absenta PgBouncer LAN' 2>/dev/null || true
+done
+echo '$SudoPass' | sudo -S ufw reload >/dev/null 2>&1 || true
+
 echo '$SudoPass' | sudo -S systemctl enable pgbouncer >/dev/null 2>&1 || true
-if ! systemctl is-active --quiet pgbouncer; then
+if ! systemctl is-active --quiet pgbouncer || [ "`$NEED_RELOAD" -eq 1 ] || ! echo '$SudoPass' | sudo -S ss -tulpn | grep -qE '(0\.0\.0\.0|\*):6432'; then
     echo '$SudoPass' | sudo -S systemctl restart pgbouncer
-elif [ "`$NEED_RELOAD" -eq 1 ]; then
-    echo '$SudoPass' | sudo -S systemctl reload pgbouncer 2>/dev/null || echo '$SudoPass' | sudo -S systemctl restart pgbouncer
+    sleep 1
 fi
 
-if PGPASSWORD="`$DB_PASS" psql -h 127.0.0.1 -p 6432 -U "`$DB_USER" -d "`$DB_NAME" -t -A -c "SELECT 1;" 2>/dev/null | grep -qx "1"; then
-    echo "✅ PgBouncer aktif & terverifikasi di $DbNode:6432 (transaction pooling)!"
+if echo '$SudoPass' | sudo -S ss -tulpn | grep -qE '(0\.0\.0\.0|\*):6432' && PGPASSWORD="`$DB_PASS" psql -h 127.0.0.1 -p 6432 -U "`$DB_USER" -d "`$DB_NAME" -t -A -c "SELECT 1;" 2>/dev/null | grep -qx "1"; then
+    echo "✅ PgBouncer aktif & terverifikasi di 0.0.0.0:6432 ($DbNode:6432, transaction pooling)!"
     echo "PGBOUNCER_READY=1"
 else
     echo "⚠️ Verifikasi PgBouncer :6432 gagal, fallback aman ke :5432."
