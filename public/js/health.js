@@ -162,6 +162,8 @@ function toggleClusterDetailMode() {
 
 let clusterDetailCardRefs = {};
 let clusterDetailNodes = [];
+let clusterNetPrev = {};
+let clusterNetRates = {};
 let clusterDetailRafPending = false;
 let clusterDetailDirtyIps = new Set();
 let clusterStripRafPending = false;
@@ -220,6 +222,10 @@ function ensureClusterTopologyStyles() {
             background: linear-gradient(180deg, rgba(30,41,59,0.72) 0%, rgba(15,23,42,0.9) 100%);
             border: 1px solid rgba(56,189,248,0.42) !important;
         }
+        .cluster-worker-offline {
+            background: linear-gradient(180deg, rgba(69,10,10,0.45) 0%, rgba(15,23,42,0.92) 100%) !important;
+            border: 1px solid rgba(239,68,68,0.65) !important;
+        }
     `;
     document.head.appendChild(style);
 }
@@ -262,7 +268,7 @@ function buildClusterDetailCard(node) {
                         <div class="cd-pg" style="color:#fff; font-weight:800;">-</div>
                     </div>
                     <div style="background:rgba(255,255,255,0.04); padding:5px 8px; border-radius:6px;">
-                        <div style="color:var(--text-muted); font-size:8.5px;">PERANGKAT &amp; API</div>
+                        <div style="color:var(--text-muted); font-size:8.5px;">PERANGKAT &amp; TRAFIK</div>
                         <div class="cd-tcp" style="color:#fff; font-weight:800;">-</div>
                     </div>
                     <div style="background:rgba(255,255,255,0.04); padding:5px 8px; border-radius:6px;">
@@ -327,8 +333,58 @@ function patchClusterDetailCard(node) {
     if (!refs) return;
     const s = clusterNodeSummaries[node.ip];
     if (!s || s.loading) {
-        if (refs.status) { refs.status.textContent = '⏳ Memindai...'; refs.status.style.color = '#94a3b8'; refs.status.style.fontWeight = ''; }
+        const isOnline = s.online;
+    if (!isPrimaryCard && refs.root) {
+        refs.root.classList.toggle('cluster-worker-offline', !isOnline);
+        refs.root.classList.toggle('cluster-worker-node', isOnline);
+    }
+
+    // Update SVG cable state for this worker node (glowing pulse when online, broken red when offline)
+    const safeIp = node.ip.replace(/\./g, '_');
+    const cBase = document.getElementById(`cable-base-${safeIp}`);
+    const cPulse = document.getElementById(`cable-pulse-${safeIp}`);
+    const cDot = document.getElementById(`cable-dot-${safeIp}`);
+    if (cBase && cPulse && cDot) {
+        if (isOnline) {
+            cBase.setAttribute('stroke', 'rgba(56,189,248,0.22)');
+            cBase.removeAttribute('stroke-dasharray');
+            cPulse.style.display = '';
+            cDot.setAttribute('fill', '#38bdf8');
+        } else {
+            cBase.setAttribute('stroke', 'rgba(239,68,68,0.75)');
+            cBase.setAttribute('stroke-dasharray', '5 5');
+            cPulse.style.display = 'none';
+            cDot.setAttribute('fill', '#ef4444');
+        }
+    }
+
+    if (refs.status) { refs.status.textContent = '⏳ Memindai...'; refs.status.style.color = '#94a3b8'; refs.status.style.fontWeight = ''; }
         return;
+    }
+
+    const isOnline = s.online;
+    if (!isPrimaryCard && refs.root) {
+        refs.root.classList.toggle('cluster-worker-offline', !isOnline);
+        refs.root.classList.toggle('cluster-worker-node', isOnline);
+    }
+
+    // Update SVG cable state for this worker node (glowing pulse when online, broken red when offline)
+    const safeIp = node.ip.replace(/\./g, '_');
+    const cBase = document.getElementById(`cable-base-${safeIp}`);
+    const cPulse = document.getElementById(`cable-pulse-${safeIp}`);
+    const cDot = document.getElementById(`cable-dot-${safeIp}`);
+    if (cBase && cPulse && cDot) {
+        if (isOnline) {
+            cBase.setAttribute('stroke', 'rgba(56,189,248,0.22)');
+            cBase.removeAttribute('stroke-dasharray');
+            cPulse.style.display = '';
+            cDot.setAttribute('fill', '#38bdf8');
+        } else {
+            cBase.setAttribute('stroke', 'rgba(239,68,68,0.75)');
+            cBase.setAttribute('stroke-dasharray', '5 5');
+            cPulse.style.display = 'none';
+            cDot.setAttribute('fill', '#ef4444');
+        }
     }
 
     if (refs.status) {
@@ -393,13 +449,31 @@ function patchClusterDetailCard(node) {
         refs.redis.style.color = redisCol;
     }
 
+    const netObj = res ? (res.net || null) : null;
+    if (netObj && netObj.ts_ms) {
+        const prev = clusterNetPrev[node.ip];
+        if (prev && netObj.ts_ms > prev.ts_ms && netObj.rx_bytes >= prev.rx_bytes && netObj.tx_bytes >= prev.tx_bytes) {
+            const dt = (netObj.ts_ms - prev.ts_ms) / 1000;
+            if (dt >= 0.5 && dt <= 60) {
+                clusterNetRates[node.ip] = {
+                    rxMbps: ((netObj.rx_bytes - prev.rx_bytes) * 8) / dt / 1e6,
+                    txMbps: ((netObj.tx_bytes - prev.tx_bytes) * 8) / dt / 1e6
+                };
+            }
+        }
+        clusterNetPrev[node.ip] = { rx_bytes: netObj.rx_bytes, tx_bytes: netObj.tx_bytes, ts_ms: netObj.ts_ms };
+    }
+    const netRate = clusterNetRates[node.ip];
+    const fmtMbps = (v) => v >= 10 ? v.toFixed(0) : v.toFixed(1);
+    const netTxt = netRate ? ` • <span style="color:#fbbf24;">↓${fmtMbps(netRate.rxMbps)} ↑${fmtMbps(netRate.txMbps)}M</span>` : '';
+
     const tcpWeb = res ? (res.tcp || {}).web_estab || 0 : 0;
     const tcpApi = res ? (res.tcp || {}).api_estab || 0 : 0;
     if (refs.tcp) {
         if (isPrimaryCard) {
-            refs.tcp.innerHTML = `<span style="color:#38bdf8;">${tcpWeb}</span> <span style="color:var(--text-muted); font-weight:500;">web</span> • <span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">API</span>`;
+            refs.tcp.innerHTML = `<span style="color:#38bdf8;">${tcpWeb}</span> <span style="color:var(--text-muted); font-weight:500;">web</span> • <span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">API</span>${netTxt}`;
         } else {
-            refs.tcp.innerHTML = `<span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">koneksi API</span>`;
+            refs.tcp.innerHTML = `<span style="color:#34d399;">${tcpApi}</span> <span style="color:var(--text-muted); font-weight:500;">API</span>${netTxt}`;
         }
     }
 
@@ -460,14 +534,16 @@ function ensureClusterDetailGrid(nodes) {
             const svgWrap = document.createElement('div');
             svgWrap.style.cssText = 'width:100%; height:52px; overflow:visible; pointer-events:none;';
             const nSec = secondaryNodes.length;
+            const colsPerRow = nSec <= 5 ? nSec : Math.min(5, Math.ceil(nSec / 2));
             let pathsHtml = '';
-            secondaryNodes.forEach((_, idx) => {
-                const targetX = Math.round(((idx + 0.5) / nSec) * 1000);
+            secondaryNodes.slice(0, colsPerRow).forEach((secNode, idx) => {
+                const secSafeIp = secNode.ip.replace(/\./g, '_');
+                const targetX = Math.round(((idx + 0.5) / colsPerRow) * 1000);
                 const d = `M 500 0 C 500 28, ${targetX} 24, ${targetX} 52`;
                 pathsHtml += `
-                    <path d="${d}" fill="none" stroke="rgba(56,189,248,0.22)" stroke-width="3" />
-                    <path d="${d}" fill="none" stroke="url(#cableGrad)" stroke-width="2.2" stroke-dasharray="10 22" class="cluster-cable-pulse" filter="url(#cableGlow)" />
-                    <circle cx="${targetX}" cy="50" r="3.5" fill="#38bdf8" filter="url(#cableGlow)" />
+                    <path id="cable-base-${secSafeIp}" d="${d}" fill="none" stroke="rgba(56,189,248,0.22)" stroke-width="3" />
+                    <path id="cable-pulse-${secSafeIp}" d="${d}" fill="none" stroke="url(#cableGrad)" stroke-width="2.2" stroke-dasharray="10 22" class="cluster-cable-pulse" filter="url(#cableGlow)" />
+                    <circle id="cable-dot-${secSafeIp}" cx="${targetX}" cy="50" r="3.5" fill="#38bdf8" filter="url(#cableGlow)" />
                 `;
             });
             svgWrap.innerHTML = `
@@ -488,9 +564,9 @@ function ensureClusterDetailGrid(nodes) {
             `;
             grid.appendChild(svgWrap);
 
-            // 3. Bottom Row: Secondary Worker Nodes
+            // 3. Bottom Row: Adaptive Secondary Worker Nodes Grid
             const secGrid = document.createElement('div');
-            secGrid.style.cssText = 'display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:12px;';
+            secGrid.style.cssText = `display:grid; grid-template-columns:repeat(${colsPerRow}, minmax(0, 1fr)); gap:10px;`;
             secondaryNodes.forEach(node => {
                 const refs = buildClusterDetailCard(node);
                 clusterDetailCardRefs[node.ip] = refs;

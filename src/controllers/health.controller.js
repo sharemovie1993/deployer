@@ -102,6 +102,8 @@ function handleServerHealth(req, res, parsedUrl) {
         'echo "$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || echo UTC)|$(timedatectl show -p NTP --value 2>/dev/null || echo unknown)|$(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo unknown)|$(date +%s%3N 2>/dev/null || echo 0)"',
         'echo "=== GIT_INFO ==="',
         'git -C "$APP_DIR" log -1 --format="%h|%cr|%s" 2>/dev/null || echo "unknown|-|-"',
+        'echo "=== NET_INFO ==="',
+        'awk \'NR>2 && $1!~/lo:/{rx+=$2; tx+=$10} END{printf "%.0f|%.0f\\n", rx, tx}\' /proc/net/dev 2>/dev/null || echo "0|0"',
         'echo "=== PM2_JSON ==="',
         'pm2 jlist 2>/dev/null || echo "[]"',
         'echo "=== END_PM2 ==="'
@@ -270,6 +272,16 @@ function handleServerHealth(req, res, parsedUrl) {
             }
         }
 
+        let netSummary = { rx_bytes: 0, tx_bytes: 0, ts_ms: Date.now() };
+        const netMatch = stdout.match(/=== NET_INFO ===\s*(\d+)\|(\d+)/);
+        if (netMatch) {
+            netSummary = {
+                rx_bytes: parseFloat(netMatch[1]) || 0,
+                tx_bytes: parseFloat(netMatch[2]) || 0,
+                ts_ms: Date.now()
+            };
+        }
+
         let tcpSummary = { api_estab: 0, web_estab: 0 };
         const tcpMatch = stdout.match(/=== TCP_INFO ===\s*(\d+),(\d+)/);
         if (tcpMatch) {
@@ -318,6 +330,7 @@ function handleServerHealth(req, res, parsedUrl) {
             postgres: pgSummary,
             pgbouncer: pgbSummary,
             git: gitSummary,
+            net: netSummary,
             tcp: tcpSummary,
             zombies: zombieSummary,
             clock: clockSummary,
