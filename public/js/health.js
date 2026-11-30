@@ -218,6 +218,16 @@ function ensureClusterTopologyStyles() {
             border: 1.5px solid rgba(52,211,153,0.7) !important;
             box-shadow: 0 0 24px rgba(16,185,129,0.16);
         }
+        .cluster-gateway-hub {
+            background: linear-gradient(135deg, rgba(245,158,11,0.12) 0%, rgba(15,23,42,0.94) 75%);
+            border: 1.5px solid rgba(251,191,36,0.55) !important;
+            box-shadow: 0 0 20px rgba(245,158,11,0.12);
+        }
+        .cluster-gateway-offline {
+            background: linear-gradient(135deg, rgba(127,29,29,0.48) 0%, rgba(15,23,42,0.94) 75%) !important;
+            border: 1.5px solid rgba(239,68,68,0.8) !important;
+            box-shadow: 0 0 24px rgba(239,68,68,0.22) !important;
+        }
         .cluster-worker-node {
             background: linear-gradient(180deg, rgba(30,41,59,0.72) 0%, rgba(15,23,42,0.9) 100%);
             border: 1px solid rgba(56,189,248,0.42) !important;
@@ -390,6 +400,46 @@ function patchClusterDetailCard(node) {
             }
         }
     }
+    if (isPrimaryCard) {
+        const gwObj = res ? (res.license_gateway || null) : null;
+        const gwCard = document.getElementById('cluster-gw-card');
+        const gwState = document.getElementById('cluster-gw-state');
+        const gwMeta = document.getElementById('cluster-gw-meta');
+        const gwBase = document.getElementById('cable-gw-base');
+        const gwPulse = document.getElementById('cable-gw-pulse');
+        const gwDotTop = document.getElementById('cable-gw-dot-top');
+        const gwDotBot = document.getElementById('cable-gw-dot-bot');
+        if (gwObj && gwObj.checked && gwCard && gwState && gwMeta) {
+            const hostTxt = (gwObj.url || 'https://api.absenta.id').replace(/^https?:\/\//, '');
+            if (gwObj.ok) {
+                gwCard.classList.remove('cluster-gateway-offline');
+                gwCard.classList.add('cluster-gateway-hub');
+                gwState.textContent = `● ONLINE (${gwObj.ms}ms)`;
+                gwState.style.color = '#34d399';
+                gwMeta.innerHTML = `<span style="color:#fbbf24;">${hostTxt}</span> <span style="color:var(--text-muted);">• HTTP ${gwObj.code} • Tunnel &amp; Lisensi Terhubung</span>`;
+                if (gwBase && gwPulse && gwDotTop && gwDotBot) {
+                    gwBase.setAttribute('stroke', 'rgba(251,191,36,0.28)');
+                    gwBase.removeAttribute('stroke-dasharray');
+                    gwPulse.style.display = '';
+                    gwDotTop.setAttribute('fill', '#fbbf24');
+                    gwDotBot.setAttribute('fill', '#34d399');
+                }
+            } else {
+                gwCard.classList.add('cluster-gateway-offline');
+                gwCard.classList.remove('cluster-gateway-hub');
+                gwState.textContent = '🔴 PUTUS / OOM';
+                gwState.style.color = '#f87171';
+                gwMeta.innerHTML = `<span style="color:#fca5a5;">${hostTxt}</span> <span style="color:#f87171;">• Tidak merespons dari Primary (cek Caddy / WG)!</span>`;
+                if (gwBase && gwPulse && gwDotTop && gwDotBot) {
+                    gwBase.setAttribute('stroke', 'rgba(239,68,68,0.8)');
+                    gwBase.setAttribute('stroke-dasharray', '5 5');
+                    gwPulse.style.display = 'none';
+                    gwDotTop.setAttribute('fill', '#ef4444');
+                    gwDotBot.setAttribute('fill', '#ef4444');
+                }
+            }
+        }
+    }
     if (refs.nodeId) refs.nodeId.textContent = s.nodeId || node.upstream;
 
     const cpuCol = s.cpuPct > 85 ? '#f87171' : s.cpuPct > 65 ? '#fbbf24' : '#f59e0b';
@@ -518,7 +568,43 @@ function ensureClusterDetailGrid(nodes) {
         const primaryNode = nodes.find(n => n.role === 'primary') || nodes[0];
         const secondaryNodes = nodes.filter(n => n.ip !== primaryNode.ip);
 
-        // 1. Top Center: Primary Hub
+        // 0. Tier-1 Top Center: VPS Gateway & License Server Node
+        const gwWrap = document.createElement('div');
+        gwWrap.style.cssText = 'width:100%; max-width:460px; margin:0 auto;';
+        gwWrap.innerHTML = `
+            <div id="cluster-gw-card" class="health-card cluster-gateway-hub" style="padding:9px 14px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+                        <span style="font-size:9px; font-weight:800; color:#fbbf24; background:rgba(245,158,11,0.18); border:1px solid rgba(251,191,36,0.35); padding:2px 8px; border-radius:99px;">🛡️ VPS GATEWAY &amp; LISENSI</span>
+                        <span style="font-size:11.5px; font-weight:800; color:#fff; font-family:monospace;">103.196.155.87</span>
+                    </div>
+                    <span id="cluster-gw-state" style="font-size:10px; font-weight:700; color:#94a3b8;">⏳ Memeriksa...</span>
+                </div>
+                <div id="cluster-gw-meta" style="font-size:10px; font-family:monospace; color:var(--text-muted); margin-top:4px;">Menguji jalur HTTPS/Caddy &amp; Tunnel dari Primary...</div>
+            </div>
+        `;
+        grid.appendChild(gwWrap);
+
+        // Trunk SVG Cable from Gateway -> Primary Hub
+        const gwSvgWrap = document.createElement('div');
+        gwSvgWrap.style.cssText = 'width:100%; height:34px; overflow:visible; pointer-events:none;';
+        gwSvgWrap.innerHTML = `
+            <svg viewBox="0 0 1000 34" preserveAspectRatio="none" style="width:100%; height:34px; display:block;">
+                <defs>
+                    <linearGradient id="gwCableGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                        <stop offset="0%" stop-color="#fbbf24" />
+                        <stop offset="100%" stop-color="#34d399" />
+                    </linearGradient>
+                </defs>
+                <path id="cable-gw-base" d="M 500 0 L 500 34" fill="none" stroke="rgba(251,191,36,0.28)" stroke-width="3" />
+                <path id="cable-gw-pulse" d="M 500 0 L 500 34" fill="none" stroke="url(#gwCableGrad)" stroke-width="2.4" stroke-dasharray="8 16" class="cluster-cable-pulse" />
+                <circle id="cable-gw-dot-top" cx="500" cy="3" r="3.5" fill="#fbbf24" />
+                <circle id="cable-gw-dot-bot" cx="500" cy="31" r="3.5" fill="#34d399" />
+            </svg>
+        `;
+        grid.appendChild(gwSvgWrap);
+
+        // 1. Tier-2 Center: Primary Hub
         const primaryWrap = document.createElement('div');
         primaryWrap.style.cssText = 'width:100%; max-width:680px; margin:0 auto;';
         const pRefs = buildClusterDetailCard(primaryNode);

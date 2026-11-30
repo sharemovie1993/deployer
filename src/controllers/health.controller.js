@@ -106,7 +106,7 @@ function handleServerHealth(req, res, parsedUrl) {
         'awk \'NR>2 && $1!~/lo:/{rx+=$2; tx+=$10} END{printf "%.0f|%.0f\\n", rx, tx}\' /proc/net/dev 2>/dev/null || echo "0|0"',
         'echo "=== LIC_GW_INFO ==="',
         'LIC_URL=$(grep "^LICENSE_SERVER_URL=" "$APP_DIR/absenta_backend/.env" 2>/dev/null | head -n 1 | cut -d"=" -f2- | tr -d "\\"\x27 " || echo "https://api.absenta.id")',
-        'if [ "$ENV_ROLE" = "primary" ] || [ -z "$ENV_ROLE" ]; then curl -s -o /dev/null -w "%{http_code}|%{time_total}\\n" --connect-timeout 1 --max-time 2 "${LIC_URL:-https://api.absenta.id}" 2>/dev/null || echo "000|0"; else echo "skip|0"; fi',
+        'if [ "$ENV_ROLE" = "primary" ] || [ -z "$ENV_ROLE" ]; then RES=$(curl -s -o /dev/null -w "%{http_code}|%{time_total}" --connect-timeout 1 --max-time 2 "${LIC_URL:-https://api.absenta.id}" 2>/dev/null || echo "000|0"); echo "${RES}|${LIC_URL:-https://api.absenta.id}"; else echo "skip|0|"; fi',
         'echo "=== PM2_JSON ==="',
         'pm2 jlist 2>/dev/null || echo "[]"',
         'echo "=== END_PM2 ==="'
@@ -285,7 +285,7 @@ function handleServerHealth(req, res, parsedUrl) {
             };
         }
 
-        let licGwSummary = { checked: false, ok: false, code: '000', ms: 0 };
+        let licGwSummary = { checked: false, ok: false, code: '000', ms: 0, url: '' };
         const licGwMatch = stdout.match(/=== LIC_GW_INFO ===\s*([^\r\n]+)/);
         if (licGwMatch && licGwMatch[1]) {
             const parts = licGwMatch[1].trim().split('|');
@@ -296,7 +296,8 @@ function handleServerHealth(req, res, parsedUrl) {
                     checked: true,
                     ok: code !== '000' && parseInt(code, 10) > 0,
                     code,
-                    ms: Math.round(sec * 1000)
+                    ms: Math.round(sec * 1000),
+                    url: parts[2] || ''
                 };
             }
         }
