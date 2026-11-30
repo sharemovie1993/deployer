@@ -331,34 +331,10 @@ function buildClusterDetailCard(node) {
 function patchClusterDetailCard(node) {
     const refs = clusterDetailCardRefs[node.ip];
     if (!refs) return;
+    const isPrimaryCard = node.role === 'primary' || node.isPrimary;
     const s = clusterNodeSummaries[node.ip];
     if (!s || s.loading) {
-        const isOnline = s.online;
-    if (!isPrimaryCard && refs.root) {
-        refs.root.classList.toggle('cluster-worker-offline', !isOnline);
-        refs.root.classList.toggle('cluster-worker-node', isOnline);
-    }
-
-    // Update SVG cable state for this worker node (glowing pulse when online, broken red when offline)
-    const safeIp = node.ip.replace(/\./g, '_');
-    const cBase = document.getElementById(`cable-base-${safeIp}`);
-    const cPulse = document.getElementById(`cable-pulse-${safeIp}`);
-    const cDot = document.getElementById(`cable-dot-${safeIp}`);
-    if (cBase && cPulse && cDot) {
-        if (isOnline) {
-            cBase.setAttribute('stroke', 'rgba(56,189,248,0.22)');
-            cBase.removeAttribute('stroke-dasharray');
-            cPulse.style.display = '';
-            cDot.setAttribute('fill', '#38bdf8');
-        } else {
-            cBase.setAttribute('stroke', 'rgba(239,68,68,0.75)');
-            cBase.setAttribute('stroke-dasharray', '5 5');
-            cPulse.style.display = 'none';
-            cDot.setAttribute('fill', '#ef4444');
-        }
-    }
-
-    if (refs.status) { refs.status.textContent = '⏳ Memindai...'; refs.status.style.color = '#94a3b8'; refs.status.style.fontWeight = ''; }
+        if (refs.status) { refs.status.textContent = '⏳ Memindai...'; refs.status.style.color = '#94a3b8'; refs.status.style.fontWeight = ''; }
         return;
     }
 
@@ -423,7 +399,6 @@ function patchClusterDetailCard(node) {
     const pgTotalUsed = pgObj.total_used !== undefined ? pgObj.total_used : (pgActive + pgPool + (pgObj.idle_tx || 0));
     const pgMaxConn = pgObj.max_conn || 450;
     const pgLocalConns = pgObj.local_conns || 0;
-    const isPrimaryCard = node.role === 'primary' || node.isPrimary;
     if (refs.pgLabel) {
         refs.pgLabel.textContent = pgbObj.active ? 'DATABASE (PGBOUNCER)' : 'DATABASE (LANGSUNG)';
     }
