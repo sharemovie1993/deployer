@@ -1055,7 +1055,9 @@ cat << EOF_CADDY_CLUSTER > /tmp/caddy_absenta_block.conf
 
     # Multi-Node Horizontal Load Balancer untuk REST API
     reverse_proxy /api/* $UpstreamTargets {
-        lb_policy round_robin
+        lb_policy least_conn
+        lb_try_duration 2s
+        lb_retries 2
         health_uri /api/cluster/health
         health_interval 10s
         health_timeout 3s
@@ -1065,9 +1067,13 @@ cat << EOF_CADDY_CLUSTER > /tmp/caddy_absenta_block.conf
         header_up X-Absenta-Access-Source {http.request.header.X-Absenta-Access-Source}
     }
 
-    # Multi-Node Sticky Load Balancer untuk Socket.IO WebSocket
+    # Multi-Node Sticky Load Balancer untuk Socket.IO WebSocket (per-browser cookie + least_conn fallback)
     reverse_proxy /socket.io/* $UpstreamTargets {
-        lb_policy ip_hash
+        lb_policy cookie absenta_ws {
+            fallback least_conn
+        }
+        lb_try_duration 2s
+        lb_retries 1
         health_uri /api/cluster/health
         health_interval 10s
         health_timeout 3s
@@ -1090,7 +1096,9 @@ cat << EOF_CADDY_CLUSTER > /tmp/caddy_absenta_block.conf
 
     # Multi-Node Horizontal Load Balancer untuk REST API
     reverse_proxy /api/* $UpstreamTargets {
-        lb_policy round_robin
+        lb_policy least_conn
+        lb_try_duration 2s
+        lb_retries 2
         health_uri /api/cluster/health
         health_interval 10s
         health_timeout 3s
@@ -1100,9 +1108,13 @@ cat << EOF_CADDY_CLUSTER > /tmp/caddy_absenta_block.conf
         header_up X-Absenta-Access-Source {http.request.header.X-Absenta-Access-Source}
     }
 
-    # Multi-Node Sticky Load Balancer untuk Socket.IO WebSocket
+    # Multi-Node Sticky Load Balancer untuk Socket.IO WebSocket (per-browser cookie + least_conn fallback)
     reverse_proxy /socket.io/* $UpstreamTargets {
-        lb_policy ip_hash
+        lb_policy cookie absenta_ws {
+            fallback least_conn
+        }
+        lb_try_duration 2s
+        lb_retries 1
         health_uri /api/cluster/health
         health_interval 10s
         health_timeout 3s

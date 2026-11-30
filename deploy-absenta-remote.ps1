@@ -1331,7 +1331,9 @@ $CADDY_HOST_HTTP {
 
     # Multi-Node Horizontal Load Balancer untuk REST API
     reverse_proxy /api/* 127.0.0.1:$B_PORT {
-        lb_policy round_robin
+        lb_policy least_conn
+        lb_try_duration 2s
+        lb_retries 2
         health_uri /api/cluster/health
         health_interval 10s
         health_timeout 3s
@@ -1341,9 +1343,13 @@ $CADDY_HOST_HTTP {
         header_up X-Absenta-Access-Source {http.request.header.X-Absenta-Access-Source}
     }
 
-    # Multi-Node Sticky Load Balancer untuk Socket.IO WebSocket
+    # Multi-Node Sticky Load Balancer untuk Socket.IO WebSocket (per-browser cookie + least_conn fallback)
     reverse_proxy /socket.io/* 127.0.0.1:$B_PORT {
-        lb_policy ip_hash
+        lb_policy cookie absenta_ws {
+            fallback least_conn
+        }
+        lb_try_duration 2s
+        lb_retries 1
         health_uri /api/cluster/health
         health_interval 10s
         health_timeout 3s
@@ -1370,7 +1376,9 @@ $CADDY_HOST_HTTPS {
 
     # Multi-Node Horizontal Load Balancer untuk REST API
     reverse_proxy /api/* 127.0.0.1:$B_PORT {
-        lb_policy round_robin
+        lb_policy least_conn
+        lb_try_duration 2s
+        lb_retries 2
         health_uri /api/cluster/health
         health_interval 10s
         health_timeout 3s
@@ -1380,9 +1388,13 @@ $CADDY_HOST_HTTPS {
         header_up X-Absenta-Access-Source {http.request.header.X-Absenta-Access-Source}
     }
 
-    # Multi-Node Sticky Load Balancer untuk Socket.IO WebSocket
+    # Multi-Node Sticky Load Balancer untuk Socket.IO WebSocket (per-browser cookie + least_conn fallback)
     reverse_proxy /socket.io/* 127.0.0.1:$B_PORT {
-        lb_policy ip_hash
+        lb_policy cookie absenta_ws {
+            fallback least_conn
+        }
+        lb_try_duration 2s
+        lb_retries 1
         health_uri /api/cluster/health
         health_interval 10s
         health_timeout 3s
