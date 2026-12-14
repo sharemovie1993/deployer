@@ -448,15 +448,15 @@ if command -v vpncmd &>/dev/null; then
     echo '$SUDO_PASS' | sudo -S systemctl restart softether-vpnserver || true
     sleep 2
 
-    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD HubCreate DEFAULT /PASSWORD:'' || true
-    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerDisable 443 || true
-    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerCreate 4443 || true
-    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerCreate 1194 || true
-    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerCreate 992 || true
-    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ProtoOptionsSet OpenVPN /NAME:Enabled /VALUE:True || true
-    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /HUB:DEFAULT /CMD SecureNatEnable || true
-    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD IPsecEnable /L2TP:yes /L2TPRAW:yes /ETHERIP:yes /PSK:absenta /DEFAULTHUB:DEFAULT || true
-    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /HUB:DEFAULT /CMD SecureNatHostSet /IP:10.0.1.1 /MASK:255.255.255.0 || true
+    timeout 10 vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD HubCreate DEFAULT /PASSWORD:'' < /dev/null || true
+    timeout 10 vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerDisable 443 < /dev/null || true
+    timeout 10 vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerCreate 4443 < /dev/null || true
+    timeout 10 vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerCreate 1194 < /dev/null || true
+    timeout 10 vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerCreate 992 < /dev/null || true
+    timeout 10 vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ProtoOptionsSet OpenVPN /NAME:Enabled /VALUE:True < /dev/null || true
+    timeout 10 vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /HUB:DEFAULT /CMD SecureNatEnable < /dev/null || true
+    timeout 10 vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD IPsecEnable /L2TP:yes /L2TPRAW:yes /ETHERIP:yes /PSK:absenta /DEFAULTHUB:DEFAULT < /dev/null || true
+    timeout 10 vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /HUB:DEFAULT /CMD SecureNatHostSet /IP:10.0.1.1 /MASK:255.255.255.0 /MAC:none /NAT:yes /DHCP:yes /PUSHROUTE:none < /dev/null || true
 else
     echo "SoftEther vpncmd tidak terpasang, konfigurasi SoftEther dilewati."
 fi
