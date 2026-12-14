@@ -133,9 +133,14 @@
                         <input type="password" id="vps-sudo-pass" value="1" placeholder="Password sudo VPS">
                     </div>
 
-                    <button class="btn btn-secondary" type="button" onclick="testSSHConnection()" style="margin-top: 5px;">
-                        🔗 Uji Koneksi SSH ke Server
-                    </button>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 5px;">
+                        <button class="btn btn-secondary" type="button" onclick="testSSHConnection()">
+                            🔗 Uji Koneksi SSH ke Server
+                        </button>
+                        <button class="btn btn-secondary" type="button" onclick="setupSshFromWizard()" style="background: rgba(56, 189, 248, 0.15); border-color: #38bdf8; color: #38bdf8;">
+                            🔑 Daftarkan SSH Key (Setup SSH)
+                        </button>
+                    </div>
                     <div id="ssh-test-alert" class="alert-box"></div>
                 </div>
             </div>
@@ -1277,7 +1282,7 @@
 
 <script src="/js/preset-picker.js?v=20261127_v5"></script>
 <script src="/js/app.js?v=20261127_v5"></script>
-<script src="/js/wizard.js?v=20261214_v6"></script>
+<script src="/js/wizard.js?v=20261214_v7"></script>
 <script src="/js/presets/capacity-calc.js?v=20260919_v5"></script>
 <script src="/js/presets/audit-report-pdf.js?v=20260919_v5"></script>
 <script src="/js/presets/benchmark-iops.js?v=20260919_v5"></script>

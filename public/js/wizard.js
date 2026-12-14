@@ -175,6 +175,51 @@ function testSSHConnection() {
     });
 }
 
+let wizardSshEventSource = null;
+
+function setupSshFromWizard() {
+    const targetIp = (document.getElementById('vps-ip')?.value || '').trim();
+    const targetUser = (document.getElementById('vps-user')?.value || '').trim() || 'root';
+    const keySelect = document.getElementById('vps-key-select')?.value || 'nginxonly.pem';
+    const keyName = (keySelect === 'upload' && installConfig.vpsKeyPath) ? installConfig.vpsKeyPath : (keySelect === 'upload' ? 'nginxonly.pem' : keySelect);
+
+    if (!targetIp) {
+        alert('Alamat IP VPS Target harus diisi terlebih dahulu.');
+        return;
+    }
+
+    const sshPass = prompt(`Masukkan Password SSH untuk ${targetUser}@${targetIp}\n(Key yang akan didaftarkan: ${keyName}):`, '');
+    if (sshPass === null) return;
+
+    const alertBox = document.getElementById('ssh-test-alert');
+    alertBox.className = 'alert-box warning';
+    alertBox.innerHTML = `🔑 Mendaftarkan SSH Key (<code>${keyName}</code>) ke <strong>${targetUser}@${targetIp}</strong>...`;
+
+    if (wizardSshEventSource) wizardSshEventSource.close();
+    const url = `/api/stream-setup-ssh?targetIp=${encodeURIComponent(targetIp)}&targetUser=${encodeURIComponent(targetUser)}&password=${encodeURIComponent(sshPass)}&keyName=${encodeURIComponent(keyName)}`;
+    wizardSshEventSource = new EventSource(url);
+
+    wizardSshEventSource.onmessage = function (e) {
+        const line = e.data || '';
+        if (line.startsWith(': heartbeat')) return;
+        if (line.includes('[INSTALL_COMPLETE]')) {
+            wizardSshEventSource.close();
+            alertBox.className = 'alert-box success';
+            alertBox.innerHTML = `✅ SSH Key <code>${keyName}</code> berhasil didaftarkan ke <strong>${targetUser}@${targetIp}</strong>! Silakan klik <strong>Uji Koneksi SSH</strong> untuk memastikan.`;
+        } else if (line.includes('[INSTALL_FAILED]')) {
+            wizardSshEventSource.close();
+            alertBox.className = 'alert-box error';
+            alertBox.innerHTML = `❌ Gagal mendaftarkan SSH Key: ${line}`;
+        }
+    };
+
+    wizardSshEventSource.onerror = function () {
+        if (wizardSshEventSource) wizardSshEventSource.close();
+        alertBox.className = 'alert-box error';
+        alertBox.innerHTML = '❌ Koneksi stream Setup SSH terputus. Periksa log server deployer.';
+    };
+}
+
 function testDatabaseConnection() {
     const alertBox = document.getElementById('db-test-alert');
     alertBox.className = 'alert-box warning';

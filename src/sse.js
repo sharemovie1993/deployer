@@ -456,6 +456,7 @@ function handleStreamSetupSsh(req, res, parsedUrl) {
     const targetIp = parsedUrl.searchParams.get('targetIp') || '';
     const targetUser = parsedUrl.searchParams.get('targetUser') || 'asepsuryadi';
     const password = parsedUrl.searchParams.get('password') || '';
+    const keyName = parsedUrl.searchParams.get('keyName') || 'nginxonly.pem';
 
     res.writeHead(200, {
         'Content-Type': 'text/event-stream',
@@ -469,10 +470,11 @@ function handleStreamSetupSsh(req, res, parsedUrl) {
         '-Silent',
         '-TargetIP', targetIp,
         '-TargetUser', targetUser,
-        '-Password', password
+        '-Password', password,
+        '-KeyName', keyName
     ];
 
-    const logMsg = `[SETUP_SSH] Memulai Registrasi SSH Key ke VPS: ${targetUser}@${targetIp}...\n\n`;
+    const logMsg = `[SETUP_SSH] Memulai Registrasi SSH Key (${keyName}) ke VPS: ${targetUser}@${targetIp}...\n\n`;
     res.write(`data: ${logMsg.replace(/\n/g, '\ndata: ')}\n\n`);
 
     const heartbeat = setInterval(() => {
