@@ -332,7 +332,8 @@ echo '$SUDO_PASS' | sudo -S apt-get update -y || {
     echo '$SUDO_PASS' | sudo -S dpkg --configure -a
     echo '$SUDO_PASS' | sudo -S apt-get update -y
 }
-echo '$SUDO_PASS' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get install -y curl git tar ufw build-essential wireguard openresolv snmpd snmp
+echo '$SUDO_PASS' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get install -y curl git tar ufw build-essential wireguard snmpd snmp
+echo '$SUDO_PASS' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get install -y openresolv 2>/dev/null || echo '$SUDO_PASS' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get install -y resolvconf 2>/dev/null || true
 echo '$SUDO_PASS' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get install -y softether-vpnserver softether-vpncmd || echo "SoftEther tidak tersedia di repo Ubuntu ini, dilewati."
 
 # Install Node 20
@@ -556,7 +557,8 @@ pm2 delete licensing-server || true
 pm2 start ecosystem.config.js --update-env
 pm2 save
 
-echo '$SUDO_PASS' | sudo -S env PATH=`${PATH}:/usr/bin /usr/lib/node_modules/pm2/bin/pm2 startup systemd -u $NEW_USER --hp /home/$NEW_USER || true
+USER_HOME=`$(eval echo ~${NEW_USER})
+echo '$SUDO_PASS' | sudo -S env PATH=`${PATH}:/usr/bin /usr/lib/node_modules/pm2/bin/pm2 startup systemd -u $NEW_USER --hp "`$USER_HOME" || true
 echo '$SUDO_PASS' | sudo -S node scripts/sync-caddy.js
 echo '$SUDO_PASS' | sudo -S systemctl enable wg-quick@wg0
 echo '$SUDO_PASS' | sudo -S systemctl restart wg-quick@wg0 || true
