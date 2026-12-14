@@ -6,3 +6,7 @@ logs/
 caddy-bin/
 minio-bin/
 
+# Local Secrets
+.env.r2
+CredentialVPS.md
+

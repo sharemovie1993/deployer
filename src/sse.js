@@ -1060,7 +1060,10 @@ function handleStreamOtaRelease(req, res, parsedUrl) {
         psArgs.push('-SkipBuild');
     }
 
-    const initMsg = `[OTA] Memulai Rilis Bundle OTA Mobile ke Server OTA (103.127.133.113 / ota.absenta.id)...`;
+    const hasR2 = fs.existsSync(path.join(ROOT_DIR, '.env.r2'));
+    const initMsg = hasR2
+        ? `[OTA] Memulai Rilis Bundle OTA Mobile ke Cloudflare R2 (ota.absenta.id)...`
+        : `[OTA] Memulai Rilis Bundle OTA Mobile ke Server OTA (103.127.133.113 / ota.absenta.id)...`;
     res.write(`data: ${initMsg}\n\n`);
 
     const heartbeat = setInterval(() => {
