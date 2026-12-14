@@ -1,6 +1,18 @@
 # deploy-licensing-remote.ps1 - Skrip Deploy Server Lisensi Terisolasi (VPS Linux)
 # Hanya untuk men-deploy Server Lisensi (Licensing Server) secara remote via SSH
 
+param(
+    [switch]$Silent,
+    [string]$TargetIP = "",
+    [string]$TargetUser = "asepsuryadi",
+    [string]$KeyPath = "",
+    [string]$SudoPass = "",
+    [string]$TargetDomain = "",
+    [string]$CfToken = "",
+    [string]$DbUrl = "",
+    [string]$InstallPostgres = "Y"
+)
+
 $ErrorActionPreference = "Stop"
 
 $LOG_DIR = Join-Path $PSScriptRoot "logs"
@@ -152,38 +164,60 @@ function Invoke-AutoFixAptLocks {
 # ============================================================
 # FASE INPUT & KONFIGURASI KONEKSI
 # ============================================================
-Show-Header "Konfigurasi Koneksi VPS Target"
-$NEW_IP = (Read-Host "Masukkan IP VPS Server Lisensi [103.196.155.87]").Trim()
-$NEW_USER = "asepsuryadi"
+if ($Silent) {
+    $NEW_IP = $TargetIP.Trim()
+    $NEW_USER = if ([string]::IsNullOrWhiteSpace($TargetUser)) { "asepsuryadi" } else { $TargetUser.Trim() }
+    if ([string]::IsNullOrWhiteSpace($NEW_IP)) {
+        Write-Host "[ERROR] IP VPS tidak boleh kosong!" -ForegroundColor Red
+        exit 1
+    }
+    if ([string]::IsNullOrWhiteSpace($KeyPath)) {
+        $NEW_KEY_SOURCE = Join-Path $PSScriptRoot "ls-key.pem"
+    } elseif ([System.IO.Path]::IsPathRooted($KeyPath)) {
+        $NEW_KEY_SOURCE = $KeyPath
+    } else {
+        $NEW_KEY_SOURCE = Join-Path $PSScriptRoot $KeyPath
+    }
+    if (-not (Test-Path $NEW_KEY_SOURCE)) {
+        Write-Host "[ERROR] File SSH Key tidak ditemukan di '$NEW_KEY_SOURCE'" -ForegroundColor Red
+        exit 1
+    }
+    $SUDO_PASS = $SudoPass
+    $preDeployChoice = "1"
+} else {
+    Show-Header "Konfigurasi Koneksi VPS Target"
+    $NEW_IP = (Read-Host "Masukkan IP VPS Server Lisensi [103.196.155.87]").Trim()
+    $NEW_USER = "asepsuryadi"
 
-if ([string]::IsNullOrWhiteSpace($NEW_IP)) {
-    Write-Host "IP VPS tidak boleh kosong!" -ForegroundColor Red
-    exit
+    if ([string]::IsNullOrWhiteSpace($NEW_IP)) {
+        Write-Host "IP VPS tidak boleh kosong!" -ForegroundColor Red
+        exit
+    }
+
+    Write-Host "Pilih SSH Key:"
+    Write-Host " 1) nginxonly.pem"
+    Write-Host " 2) ls-key.pem"
+    Write-Host " 3) Input path file manual..."
+    $newKeyChoice = Read-Host "Pilih [1-3] (Default: 2)"
+    if ($newKeyChoice -eq "1") { $NEW_KEY_SOURCE = Join-Path $PSScriptRoot "nginxonly.pem" }
+    elseif ($newKeyChoice -eq "3") { $NEW_KEY_SOURCE = Read-Host "Masukkan path absolut file .pem" }
+    else { $NEW_KEY_SOURCE = Join-Path $PSScriptRoot "ls-key.pem" }
+
+    if (-not (Test-Path $NEW_KEY_SOURCE)) {
+        Write-Host "Error: File SSH Key tidak ditemukan di '$NEW_KEY_SOURCE'" -ForegroundColor Red
+        exit
+    }
+
+    $SUDO_PASS = (Read-Host "Masukkan password sudo VPS [g1g1G1NGSUL*!2]").Trim()
+    if ([string]::IsNullOrWhiteSpace($SUDO_PASS)) { $SUDO_PASS = "g1g1G1NGSUL*!2" }
+
+    # Bersihkan Locks (Opsional)
+    Write-Host "`nOpsi Perbaikan Dpkg/Apt Locks:"
+    Write-Host " 1) Lanjutkan ke Deploy (Default)"
+    Write-Host " 2) Bersihkan locks terlebih dahulu"
+    Write-Host " 3) Bersihkan + Lanjutkan Deploy"
+    $preDeployChoice = Read-Host "Pilih [1-3]"
 }
-
-Write-Host "Pilih SSH Key:"
-Write-Host " 1) nginxonly.pem"
-Write-Host " 2) ls-key.pem"
-Write-Host " 3) Input path file manual..."
-$newKeyChoice = Read-Host "Pilih [1-3] (Default: 2)"
-if ($newKeyChoice -eq "1") { $NEW_KEY_SOURCE = Join-Path $PSScriptRoot "nginxonly.pem" }
-elseif ($newKeyChoice -eq "3") { $NEW_KEY_SOURCE = Read-Host "Masukkan path absolut file .pem" }
-else { $NEW_KEY_SOURCE = Join-Path $PSScriptRoot "ls-key.pem" }
-
-if (-not (Test-Path $NEW_KEY_SOURCE)) {
-    Write-Host "Error: File SSH Key tidak ditemukan di '$NEW_KEY_SOURCE'" -ForegroundColor Red
-    exit
-}
-
-$SUDO_PASS = (Read-Host "Masukkan password sudo VPS [g1g1G1NGSUL*!2]").Trim()
-if ([string]::IsNullOrWhiteSpace($SUDO_PASS)) { $SUDO_PASS = "g1g1G1NGSUL*!2" }
-
-# Bersihkan Locks (Opsional)
-Write-Host "`nOpsi Perbaikan Dpkg/Apt Locks:"
-Write-Host " 1) Lanjutkan ke Deploy (Default)"
-Write-Host " 2) Bersihkan locks terlebih dahulu"
-Write-Host " 3) Bersihkan + Lanjutkan Deploy"
-$preDeployChoice = Read-Host "Pilih [1-3]"
 
 # Perbaiki permission SSH Key agar Windows OpenSSH tidak memblokirnya
 $SAFE_NEW_KEY = "$env:TEMP\licensing-deploy-key.pem"
@@ -214,34 +248,41 @@ if ($preDeployChoice -eq "2" -or $preDeployChoice -eq "3") {
 # ============================================================
 # FASE PARAMETER SPESIFIK SERVER LISENSI
 # ============================================================
-Show-Header "Parameter Server Lisensi"
-
 $localEnvPath = Join-Path $PSScriptRoot "..\Project-Server-Lisensi\.env"
 $defaultDomain = Get-EnvValue -Path $localEnvPath -Key "MAIN_DOMAIN" -DefaultValue "api.absenta.id"
 $defaultCfToken = Get-EnvValue -Path $localEnvPath -Key "CLOUDFLARE_API_TOKEN" -DefaultValue ""
 $defaultDbUrl = Get-EnvValue -Path $localEnvPath -Key "DATABASE_URL" -DefaultValue "postgresql://postgres:123123123@localhost:5432/orkestrator_licensing"
 
-$TARGET_DOMAIN = (Read-Host "Masukkan Domain Utama Server Lisensi [$defaultDomain]").Trim()
-if ([string]::IsNullOrWhiteSpace($TARGET_DOMAIN)) { $TARGET_DOMAIN = $defaultDomain }
-
-$CF_TOKEN = (Read-Host "Masukkan Cloudflare API Token (untuk SSL Caddy, kosongkan jika tidak ada) [$defaultCfToken]").Trim()
-if ([string]::IsNullOrWhiteSpace($CF_TOKEN)) { $CF_TOKEN = $defaultCfToken }
-Write-Host "`nPilih Skenario Database PostgreSQL:" -ForegroundColor White
-Write-Host " 1) Database Eksternal (Gunakan database terpisah / cloud / VM lain)" -ForegroundColor White
-Write-Host " 2) Database Internal Localhost (Standar Rekomendasi: VPS 127.0.0.1:5432)" -ForegroundColor White
-$dbChoice = Read-Host "Pilih [1-2] (Default: 2)"
-
-$INSTALL_POSTGRES = "Y"
-if ($dbChoice -eq "1") {
-    $INSTALL_POSTGRES = "N"
-    $suggestedDbUrl = $defaultDbUrl
+if ($Silent) {
+    $TARGET_DOMAIN = if ([string]::IsNullOrWhiteSpace($TargetDomain)) { $defaultDomain } else { $TargetDomain.Trim() }
+    $CF_TOKEN = if ([string]::IsNullOrWhiteSpace($CfToken)) { $defaultCfToken } else { $CfToken.Trim() }
+    $INSTALL_POSTGRES = if ($InstallPostgres -match "^[nN]$") { "N" } else { "Y" }
+    $DB_URL = if ([string]::IsNullOrWhiteSpace($DbUrl)) { "postgresql://postgres:123123123@localhost:5432/orkestrator_licensing" } else { $DbUrl.Trim() }
 } else {
-    $INSTALL_POSTGRES = "Y"
-    $suggestedDbUrl = "postgresql://postgres:123123123@localhost:5432/orkestrator_licensing"
-}
+    Show-Header "Parameter Server Lisensi"
 
-$DB_URL = (Read-Host "Masukkan DATABASE_URL PostgreSQL [$suggestedDbUrl]").Trim()
-if ([string]::IsNullOrWhiteSpace($DB_URL)) { $DB_URL = $suggestedDbUrl }
+    $TARGET_DOMAIN = (Read-Host "Masukkan Domain Utama Server Lisensi [$defaultDomain]").Trim()
+    if ([string]::IsNullOrWhiteSpace($TARGET_DOMAIN)) { $TARGET_DOMAIN = $defaultDomain }
+
+    $CF_TOKEN = (Read-Host "Masukkan Cloudflare API Token (untuk SSL Caddy, kosongkan jika tidak ada) [$defaultCfToken]").Trim()
+    if ([string]::IsNullOrWhiteSpace($CF_TOKEN)) { $CF_TOKEN = $defaultCfToken }
+    Write-Host "`nPilih Skenario Database PostgreSQL:" -ForegroundColor White
+    Write-Host " 1) Database Eksternal (Gunakan database terpisah / cloud / VM lain)" -ForegroundColor White
+    Write-Host " 2) Database Internal Localhost (Standar Rekomendasi: VPS 127.0.0.1:5432)" -ForegroundColor White
+    $dbChoice = Read-Host "Pilih [1-2] (Default: 2)"
+
+    $INSTALL_POSTGRES = "Y"
+    if ($dbChoice -eq "1") {
+        $INSTALL_POSTGRES = "N"
+        $suggestedDbUrl = $defaultDbUrl
+    } else {
+        $INSTALL_POSTGRES = "Y"
+        $suggestedDbUrl = "postgresql://postgres:123123123@localhost:5432/orkestrator_licensing"
+    }
+
+    $DB_URL = (Read-Host "Masukkan DATABASE_URL PostgreSQL [$suggestedDbUrl]").Trim()
+    if ([string]::IsNullOrWhiteSpace($DB_URL)) { $DB_URL = $suggestedDbUrl }
+}
 $REPO_URL = "https://github.com/sharemovie1993/server-lisensi.git"
 $TARGET_SUBDIR = "licensing-server"
 
@@ -290,7 +331,9 @@ echo '$SUDO_PASS' | sudo -S apt-get update -y || {
     echo '$SUDO_PASS' | sudo -S rm -f /var/lib/dpkg/lock-* /var/lib/apt/lists/lock 2>/dev/null || true
     echo '$SUDO_PASS' | sudo -S dpkg --configure -a
     echo '$SUDO_PASS' | sudo -S apt-get update -y
-echo '$SUDO_PASS' | sudo -S apt-get install -y curl git tar ufw build-essential wireguard openresolv snmpd snmp softether-vpnserver softether-vpncmd
+}
+echo '$SUDO_PASS' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get install -y curl git tar ufw build-essential wireguard openresolv snmpd snmp
+echo '$SUDO_PASS' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get install -y softether-vpnserver softether-vpncmd || echo "SoftEther tidak tersedia di repo Ubuntu ini, dilewati."
 
 # Install Node 20
 if ! command -v node &>/dev/null; then
@@ -396,22 +439,26 @@ echo '$SUDO_PASS' | sudo -S systemctl restart snmpd
 # ============================================================
 # SETUP SOFTETHER VPN SERVER (OPENVPN, SSTP, L2TP UNTUK ROS v6)
 # ============================================================
-echo "Mengonfigurasi SoftEther VPN Server (OpenVPN, SSTP, L2TP)..."
-echo '$SUDO_PASS' | sudo -S systemctl stop xl2tpd 2>/dev/null || true
-echo '$SUDO_PASS' | sudo -S systemctl disable xl2tpd 2>/dev/null || true
-echo '$SUDO_PASS' | sudo -S systemctl enable softether-vpnserver
-echo '$SUDO_PASS' | sudo -S systemctl restart softether-vpnserver
-sleep 2
+if command -v vpncmd &>/dev/null; then
+    echo "Mengonfigurasi SoftEther VPN Server (OpenVPN, SSTP, L2TP)..."
+    echo '$SUDO_PASS' | sudo -S systemctl stop xl2tpd 2>/dev/null || true
+    echo '$SUDO_PASS' | sudo -S systemctl disable xl2tpd 2>/dev/null || true
+    echo '$SUDO_PASS' | sudo -S systemctl enable softether-vpnserver || true
+    echo '$SUDO_PASS' | sudo -S systemctl restart softether-vpnserver || true
+    sleep 2
 
-vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD HubCreate DEFAULT /PASSWORD:'' || true
-vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerDisable 443 || true
-vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerCreate 4443 || true
-vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerCreate 1194 || true
-vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerCreate 992 || true
-vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ProtoOptionsSet OpenVPN /NAME:Enabled /VALUE:True || true
-vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD IPsecEnable /L2TP:yes /L2TPRAW:yes /ETHERIP:yes /PSK:absenta /DEFAULTHUB:DEFAULT || true
-vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /HUB:DEFAULT /CMD SecureNatEnable || true
-vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /HUB:DEFAULT /CMD SecureNatHostSet /IP:10.0.1.1 /MASK:255.255.255.0 || true
+    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD HubCreate DEFAULT /PASSWORD:'' || true
+    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerDisable 443 || true
+    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerCreate 4443 || true
+    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerCreate 1194 || true
+    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ListenerCreate 992 || true
+    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD ProtoOptionsSet OpenVPN /NAME:Enabled /VALUE:True || true
+    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /HUB:DEFAULT /CMD SecureNatEnable || true
+    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /CMD IPsecEnable /L2TP:yes /L2TPRAW:yes /ETHERIP:yes /PSK:absenta /DEFAULTHUB:DEFAULT || true
+    vpncmd 127.0.0.1:5555 /SERVER /PASSWORD:'' /HUB:DEFAULT /CMD SecureNatHostSet /IP:10.0.1.1 /MASK:255.255.255.0 || true
+else
+    echo "SoftEther vpncmd tidak terpasang, konfigurasi SoftEther dilewati."
+fi
 
 echo '$SUDO_PASS' | sudo -S mkdir -p /var/www/$TARGET_SUBDIR
 echo '$SUDO_PASS' | sudo -S chown ${NEW_USER}:${NEW_USER} /var/www/$TARGET_SUBDIR
@@ -480,6 +527,8 @@ echo '$SUDO_PASS' | sudo -S mkdir -p /etc/wireguard
 mkdir -p /tmp/wireguard_setup
 cd /tmp/wireguard_setup
 if ! echo '$SUDO_PASS' | sudo -S test -f /etc/wireguard/privatekey; then
+    DEFAULT_IF=`$(ip route show default | awk '/default/ {print `$5; exit}')
+    DEFAULT_IF=`${DEFAULT_IF:-eth0}
     wg genkey | tee privatekey | wg pubkey | tee publickey > /dev/null
     PRV_KEY=`$(cat privatekey)
     echo "[Interface]" > wg0.conf
@@ -487,8 +536,8 @@ if ! echo '$SUDO_PASS' | sudo -S test -f /etc/wireguard/privatekey; then
     echo "SaveConfig = true" >> wg0.conf
     echo "ListenPort = 51820" >> wg0.conf
     echo "PrivateKey = `$PRV_KEY" >> wg0.conf
-    echo "PostUp = iptables -t nat -A PREROUTING -p udp -m multiport --dports 51821,50000 -j REDIRECT --to-port 51820; iptables -A FORWARD -i wg0 -o wg0 -s 10.0.0.2/29 -j ACCEPT; iptables -A FORWARD -i wg0 -o wg0 -m iprange --src-range 10.0.0.10-10.0.0.254 --dst-range 10.0.0.10-10.0.0.254 -j REJECT --reject-with icmp-port-unreachable; iptables -A FORWARD -i wg0 -o wg0 -s 10.0.1.0/24 -d 10.0.0.0/24 -j REJECT; iptables -A FORWARD -i wg0 -o wg0 -s 10.0.0.0/24 -d 10.0.1.0/24 -j REJECT; iptables -A FORWARD -i wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE" >> wg0.conf
-    echo "PostDown = iptables -t nat -D PREROUTING -p udp -m multiport --dports 51821,50000 -j REDIRECT --to-port 51820; iptables -D FORWARD -i wg0 -o wg0 -s 10.0.0.2/29 -j ACCEPT; iptables -D FORWARD -i wg0 -o wg0 -m iprange --src-range 10.0.0.10-10.0.0.254 --dst-range 10.0.0.10-10.0.0.254 -j REJECT --reject-with icmp-port-unreachable; iptables -D FORWARD -i wg0 -o wg0 -s 10.0.1.0/24 -d 10.0.0.0/24 -j REJECT; iptables -D FORWARD -i wg0 -o wg0 -s 10.0.0.0/24 -d 10.0.1.0/24 -j REJECT; iptables -D FORWARD -i wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o eth0 -j MASQUERADE" >> wg0.conf
+    echo "PostUp = iptables -t nat -A PREROUTING -p udp -m multiport --dports 51821,50000 -j REDIRECT --to-port 51820; iptables -A FORWARD -i wg0 -o wg0 -s 10.0.0.2/29 -j ACCEPT; iptables -A FORWARD -i wg0 -o wg0 -m iprange --src-range 10.0.0.10-10.0.0.254 --dst-range 10.0.0.10-10.0.0.254 -j REJECT --reject-with icmp-port-unreachable; iptables -A FORWARD -i wg0 -o wg0 -s 10.0.1.0/24 -d 10.0.0.0/24 -j REJECT; iptables -A FORWARD -i wg0 -o wg0 -s 10.0.0.0/24 -d 10.0.1.0/24 -j REJECT; iptables -A FORWARD -i wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o `$DEFAULT_IF -j MASQUERADE" >> wg0.conf
+    echo "PostDown = iptables -t nat -D PREROUTING -p udp -m multiport --dports 51821,50000 -j REDIRECT --to-port 51820; iptables -D FORWARD -i wg0 -o wg0 -s 10.0.0.2/29 -j ACCEPT; iptables -D FORWARD -i wg0 -o wg0 -m iprange --src-range 10.0.0.10-10.0.0.254 --dst-range 10.0.0.10-10.0.0.254 -j REJECT --reject-with icmp-port-unreachable; iptables -D FORWARD -i wg0 -o wg0 -s 10.0.1.0/24 -d 10.0.0.0/24 -j REJECT; iptables -D FORWARD -i wg0 -o wg0 -s 10.0.0.0/24 -d 10.0.1.0/24 -j REJECT; iptables -D FORWARD -i wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o `$DEFAULT_IF -j MASQUERADE" >> wg0.conf
 
     echo '$SUDO_PASS' | sudo -S cp privatekey publickey wg0.conf /etc/wireguard/
     echo '$SUDO_PASS' | sudo -S chmod 600 /etc/wireguard/privatekey /etc/wireguard/wg0.conf
@@ -552,4 +601,6 @@ Show-Log "Log deploy disimpan di: $LOG_FILE" "Cyan"
 Write-Host ""
 
 Stop-Transcript
-Read-Host "Tekan [ENTER] untuk kembali ke menu utama..."
+if (-not $Silent) {
+    Read-Host "Tekan [ENTER] untuk kembali ke menu utama..."
+}

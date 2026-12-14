@@ -1,17 +1,18 @@
 let currentStep = 1;
 let installConfig = {
     targetOS: 'linux',
+    targetProject: 'absenta',
     vpsIp: '10.10.10.99',
     vpsUser: 'asepsuryadi',
     vpsKeyChoice: 'nginxonly.pem',
     vpsKeyPath: '',
     vpsSudoPass: '1',
-    deployScenario: 'saas-public',
-    targetDomain: 'absenta.sekolah.sch.id',
+    deployScenario: 'saas-local',
+    targetDomain: 'absenta.id',
     backendPort: '3003',
     frontendPort: '5175',
     defaultTimezone: 'Asia/Jakarta',
-    sslScenario: 'letsencrypt',
+    sslScenario: 'sync',
     cfToken: '',
     postgresMode: 'Y',
     dbUrl: 'postgresql://postgres:123123123@localhost:5432/absensi',
@@ -21,6 +22,50 @@ let installConfig = {
     schoolName: '',
     adminEmail: ''
 };
+
+function selectTargetProject(project) {
+    installConfig.targetProject = project === 'licensing' ? 'licensing' : 'absenta';
+    const isLic = installConfig.targetProject === 'licensing';
+
+    const cardAbs = document.getElementById('card-proj-absenta');
+    const cardLic = document.getElementById('card-proj-licensing');
+    if (cardAbs) cardAbs.classList.toggle('selected', !isLic);
+    if (cardLic) cardLic.classList.toggle('selected', isLic);
+
+    const keySelect = document.getElementById('vps-key-select');
+    if (keySelect && keySelect.value !== 'upload') {
+        keySelect.value = isLic ? 'ls-key.pem' : 'nginxonly.pem';
+        installConfig.vpsKeyChoice = keySelect.value;
+    }
+
+    const domainInput = document.getElementById('target-domain');
+    if (domainInput) {
+        if (isLic && (!domainInput.value || domainInput.value === 'absenta.id')) {
+            domainInput.value = 'api.absenta.id';
+        } else if (!isLic && domainInput.value === 'api.absenta.id') {
+            domainInput.value = 'absenta.id';
+        }
+    }
+
+    const dbInput = document.getElementById('db-url');
+    if (dbInput) {
+        if (isLic && dbInput.value.endsWith('/absensi')) {
+            dbInput.value = dbInput.value.replace(/\/absensi$/, '/orkestrator_licensing');
+        } else if (!isLic && dbInput.value.endsWith('/orkestrator_licensing')) {
+            dbInput.value = dbInput.value.replace(/\/orkestrator_licensing$/, '/absensi');
+        }
+    }
+
+    const portsGroup = document.getElementById('absenta-ports-group');
+    const cfGroup = document.getElementById('licensing-cf-group');
+    const redisGroup = document.getElementById('redis-section-group');
+    const step4Nav = document.getElementById('step-nav-4');
+
+    if (portsGroup) portsGroup.style.display = isLic ? 'none' : 'block';
+    if (cfGroup) cfGroup.style.display = isLic ? 'block' : 'none';
+    if (redisGroup) redisGroup.style.display = isLic ? 'none' : 'block';
+    if (step4Nav) step4Nav.style.opacity = isLic ? '0.45' : '1';
+}
 
 function selectTargetOS(os) {
     installConfig.targetOS = os;
@@ -35,65 +80,26 @@ function handleKeySelection() {
     document.getElementById('key-upload-group').style.display = val === 'upload' ? 'block' : 'none';
 }
 
-function selectScenario(scenario) {
-    installConfig.deployScenario = scenario;
-    const saasPublicCard = document.getElementById('card-mode-saas-public');
-    const saasLocalCard = document.getElementById('card-mode-saas-local');
-    const onpremiseCard = document.getElementById('card-mode-onpremise');
-    if (saasPublicCard) saasPublicCard.classList.toggle('selected', scenario === 'saas-public');
-    if (saasLocalCard) saasLocalCard.classList.toggle('selected', scenario === 'saas-local');
-    if (onpremiseCard) onpremiseCard.classList.toggle('selected', scenario === 'onpremise');
+function selectScenario(_scenario) {
+    // Standar Paten Terpadu: Seluruh instalasi menggunakan 'saas-local' + Wildcard SSL Sync
+    installConfig.deployScenario = 'saas-local';
+    installConfig.sslScenario = 'sync';
 
     const domainLabel = document.getElementById('label-target-domain');
     const domainInput = document.getElementById('target-domain');
     const domainTip = document.getElementById('domain-helper-tip');
 
-    const currentIp = (document.getElementById('vps-ip') ? document.getElementById('vps-ip').value : '') || installConfig.vpsIp || '';
-    const isPrivateIp = /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(currentIp);
-
-    if (scenario === 'saas-public') {
-        installConfig.sslScenario = isPrivateIp ? 'sync' : 'letsencrypt';
-        if (domainLabel) domainLabel.innerText = 'Domain Induk Platform SaaS (Cloud VPS)';
-        if (domainInput) {
-            domainInput.placeholder = 'Contoh: absenta.id (tanpa titik di depan)';
-            if (!domainInput.value || domainInput.value === 'absenta.sekolah.sch.id' || domainInput.value === 'smkn1pld.absenta.id' || domainInput.value === 'home.absenta.id') {
-                domainInput.value = 'absenta.id';
-            }
-        }
-        if (domainTip) {
-            if (isPrivateIp) {
-                domainTip.innerHTML = '🌐 <strong>Cloud Multi-Tenant (Node LAN Terdeteksi):</strong> Target adalah IP LAN lokal (' + currentIp + '). Sertifikat SSL Wildcard otomatis dialihkan ke <strong>Sync dari Server Lisensi</strong> agar akses Split-DNS HTTPS langsung aktif tanpa terblokir firewall ACME.';
-            } else {
-                domainTip.innerHTML = '🌐 <strong>Cloud Multi-Tenant:</strong> Masukkan domain induk platform Anda (tanpa subdomain). Sekolah-sekolah pelanggan nanti otomatis mendapatkan subdomain resmi di bawah domain ini (contoh: <code style="color:#6ee7b7;font-weight:bold;">smkn1.absenta.id</code>).';
-            }
-        }
-    } else if (scenario === 'saas-local') {
-        installConfig.sslScenario = 'sync';
-        if (domainLabel) domainLabel.innerText = 'Domain Layanan Home-Lab (Multi-Tenant)';
-        if (domainInput) {
-            domainInput.placeholder = 'Contoh: absenta.id atau home.absenta.id';
-            if (!domainInput.value || domainInput.value === 'absenta.sekolah.sch.id' || domainInput.value === 'smkn1pld.absenta.id') {
-                domainInput.value = 'absenta.id';
-            }
-        }
-        if (domainTip) {
-            domainTip.innerHTML = '🏠 <strong>Home-Lab Multi-Tenant:</strong> Server fisik di rumah/kantor sendiri (online via EasyTunnel / Split-DNS). Gunakan domain induk seperti <code style="color:#6ee7b7;font-weight:bold;">absenta.id</code> agar sekolah pelanggan mendapatkan subdomain resmi (contoh: <code>smkn1.absenta.id</code>). Sertifikat SSL Wildcard otomatis disinkronkan dari Server Lisensi.';
-        }
-    } else if (scenario === 'onpremise') {
-        installConfig.sslScenario = 'sync';
-        if (domainLabel) domainLabel.innerText = 'Subdomain / Domain Akses Sekolah (Dedicated)';
-        if (domainInput) {
-            domainInput.placeholder = 'Contoh: smkn1pld.absenta.id atau aduhay.absenta.id';
-            if (!domainInput.value || domainInput.value === 'absenta.id' || domainInput.value === 'home.absenta.id' || domainInput.value === 'absenta.sekolah.sch.id') {
-                domainInput.value = 'smkn1pld.absenta.id';
-            }
-        }
-        if (domainTip) {
-            domainTip.innerHTML = '🏫 <strong>Dedicated 1 Sekolah:</strong> Masukkan subdomain resmi sekolah ini (contoh: <code style="color:#6ee7b7;font-weight:bold;">smkn1pld.absenta.id</code>). Sertifikat SSL resmi otomatis diunduh dari Server Lisensi Pusat.';
+    if (domainLabel) domainLabel.innerText = 'Domain Utama Platform / Sekolah (Wildcard SSL Sync)';
+    if (domainInput) {
+        domainInput.placeholder = 'Contoh: absenta.id';
+        if (!domainInput.value || domainInput.value === 'absenta.sekolah.sch.id') {
+            domainInput.value = 'absenta.id';
         }
     }
+    if (domainTip) {
+        domainTip.innerHTML = '🏛️ <strong>Unified Hybrid Multi-Tenant Platform (<code>saas-local</code>):</strong> Mendukung akses cepat LAN Lokal (Split-DNS), Multi-Tenant, maupun akses internet publik via EasyTunnel. Sertifikat SSL Wildcard otomatis disinkronkan dari Server Lisensi.';
+    }
 
-    // Dynamic Step 4 UI switching & context banner
     const step4Title = document.getElementById('step-4-title');
     const step4Subtitle = document.getElementById('step-4-subtitle');
     const bannerModeTitle = document.getElementById('banner-lic-mode-title');
@@ -103,51 +109,21 @@ function selectScenario(scenario) {
     const schoolNameInput = document.getElementById('school-name');
     const labelAdminEmail = document.getElementById('label-admin-email');
     const adminEmailInput = document.getElementById('admin-email');
-    const labelRegSchoolName = document.getElementById('label-reg-school-name');
-    const regSchoolNameInput = document.getElementById('reg-school-name');
-    const labelRegSlug = document.getElementById('label-reg-slug');
-    const tipRegSlug = document.getElementById('tip-reg-slug');
 
-    if (scenario === 'saas-public' || scenario === 'saas-local') {
-        if (step4Title) step4Title.innerText = 'Registrasi & Lisensi Node Server SaaS';
-        if (step4Subtitle) step4Subtitle.innerText = 'Server SaaS wajib terdaftar di Server Lisensi Pusat (api.absenta.id) untuk administrasi, monitoring node, dan sinkronisasi tenant.';
-        if (badgeScenario) {
-            badgeScenario.innerText = scenario === 'saas-public' ? 'Cloud Multi-Tenant' : 'Home-Lab Multi-Tenant';
-            badgeScenario.className = scenario === 'saas-public' ? 'badge badge-purple' : 'badge badge-primary';
-        }
-        if (bannerModeTitle) bannerModeTitle.innerText = 'Otentikasi Node Server SaaS Master ke Lisensi Pusat';
-        if (bannerDesc) {
-            bannerDesc.innerHTML = 'Server ini disiapkan sebagai <strong>Node Multi-Tenant</strong>. Seluruh server Absenta wajib memiliki Serial Key resmi yang terdaftar di Server Lisensi Pusat (<code>api.absenta.id</code>) untuk administrasi, monitoring kapasitas (RAM/CPU/DB), dan manajemen jaringan.';
-        }
-        if (labelSchoolName) labelSchoolName.innerText = 'Nama Brand Platform / Identitas Node Server';
-        if (schoolNameInput) schoolNameInput.placeholder = 'Contoh: Absenta Edu Cloud / Node Server 1';
-        if (labelAdminEmail) labelAdminEmail.innerText = 'Email Super Administrator Master';
-        if (adminEmailInput && (!adminEmailInput.value || adminEmailInput.value === 'admin@sekolah.sch.id')) adminEmailInput.value = 'admin@absenta.id';
-        if (labelRegSchoolName) labelRegSchoolName.innerHTML = 'Nama Brand Platform / Identitas Node <span style="color: var(--error);">*</span>';
-        if (regSchoolNameInput) regSchoolNameInput.placeholder = 'Contoh: Absenta Cloud Pusat';
-        if (labelRegSlug) labelRegSlug.innerHTML = 'Slug / Identitas Unik Node Server <span style="color: var(--error);">*</span>';
-        if (tipRegSlug) tipRegSlug.innerText = 'Identitas unik node server Anda yang didaftarkan ke DNS pusat absenta.id.';
-    } else {
-        // onpremise
-        if (step4Title) step4Title.innerText = 'Aktivasi Lisensi Server Sekolah (On-Premise)';
-        if (step4Subtitle) step4Subtitle.innerText = 'Daftarkan atau verifikasi Serial Key server appliance resmi untuk sekolah ini.';
-        if (badgeScenario) {
-            badgeScenario.innerText = 'Dedicated 1 Sekolah';
-            badgeScenario.className = 'badge badge-success';
-        }
-        if (bannerModeTitle) bannerModeTitle.innerText = 'Otentikasi Server Appliance Sekolah';
-        if (bannerDesc) {
-            bannerDesc.innerHTML = 'Server fisik sekolah ini wajib terdaftar di Server Lisensi Pusat (<code>api.absenta.id</code>) untuk sinkronisasi domain, penerbitan sertifikat SSL, dan aktivasi masa berlangganan sekolah.';
-        }
-        if (labelSchoolName) labelSchoolName.innerText = 'Nama Resmi Sekolah / Lembaga';
-        if (schoolNameInput) schoolNameInput.placeholder = 'Contoh: SMK Negeri 1 Jakarta';
-        if (labelAdminEmail) labelAdminEmail.innerText = 'Email Penanggung Jawab / Admin Sekolah';
-        if (adminEmailInput && adminEmailInput.value === 'admin@absenta.id') adminEmailInput.value = 'admin@sekolah.sch.id';
-        if (labelRegSchoolName) labelRegSchoolName.innerHTML = 'Nama Resmi Sekolah / Lembaga <span style="color: var(--error);">*</span>';
-        if (regSchoolNameInput) regSchoolNameInput.placeholder = 'Contoh: SMK Negeri 4 Bandung';
-        if (labelRegSlug) labelRegSlug.innerHTML = 'Subdomain / Slug Akses Pilihan <span style="color: var(--error);">*</span>';
-        if (tipRegSlug) tipRegSlug.innerText = 'Alamat domain publik yang akan diberikan server lisensi untuk portal sekolah Anda.';
+    if (step4Title) step4Title.innerText = 'Registrasi & Lisensi Node Server Absenta';
+    if (step4Subtitle) step4Subtitle.innerText = 'Server terdaftar di Server Lisensi Pusat (api.absenta.id) untuk sinkronisasi Wildcard SSL, monitoring node, dan manajemen EasyTunnel.';
+    if (badgeScenario) {
+        badgeScenario.innerText = 'Unified Hybrid (saas-local)';
+        badgeScenario.className = 'badge badge-primary';
     }
+    if (bannerModeTitle) bannerModeTitle.innerText = 'Otentikasi Node Server Absenta ke Server Lisensi Pusat';
+    if (bannerDesc) {
+        bannerDesc.innerHTML = 'Server ini beroperasi dalam arsitektur terpadu <strong>Unified Hybrid Platform (<code>saas-local</code>)</strong> yang mendukung Single/Multi-Tenant, Split-DNS LAN, dan EasyTunnel.';
+    }
+    if (labelSchoolName) labelSchoolName.innerText = 'Nama Sekolah / Identitas Node Server';
+    if (schoolNameInput) schoolNameInput.placeholder = 'Contoh: SMKN 1 Plered / Absenta Node 1';
+    if (labelAdminEmail) labelAdminEmail.innerText = 'Email Administrator Utama';
+    if (adminEmailInput && !adminEmailInput.value) adminEmailInput.value = 'admin@absenta.id';
 }
 
 function setPostgresMode(mode) {
@@ -174,7 +150,8 @@ function testSSHConnection() {
     const payload = {
         vpsIp: document.getElementById('vps-ip').value,
         vpsUser: document.getElementById('vps-user').value,
-        vpsKeyPath: installConfig.vpsKeyPath
+        vpsKeyPath: installConfig.vpsKeyPath,
+        sshKeyChoice: document.getElementById('vps-key-select')?.value || installConfig.vpsKeyChoice
     };
 
     fetch('/api/test-ssh', {
@@ -588,11 +565,18 @@ function nextStep() {
         installConfig.frontendPort = document.getElementById('frontend-port').value;
         const tzEl = document.getElementById('platform-timezone');
         if (tzEl) installConfig.defaultTimezone = tzEl.value;
+        const cfEl = document.getElementById('cf-token');
+        if (cfEl) installConfig.cfToken = cfEl.value.trim();
     } else if (currentStep === 3) {
         installConfig.dbUrl = document.getElementById('db-url').value;
         const redisUrlEl = document.getElementById('redis-url');
         if (redisUrlEl && installConfig.redisMode === 'N') {
             installConfig.redisUrl = redisUrlEl.value;
+        }
+        if (installConfig.targetProject === 'licensing') {
+            currentStep = 5;
+            updateStepUI();
+            return;
         }
     } else if (currentStep === 4) {
         const licKeyEl = document.getElementById('license-key');
@@ -624,6 +608,11 @@ function nextStep() {
 }
 
 function prevStep() {
+    if (currentStep === 5 && installConfig.targetProject === 'licensing') {
+        currentStep = 3;
+        updateStepUI();
+        return;
+    }
     if (currentStep > 1) {
         currentStep--;
         updateStepUI();
@@ -633,6 +622,18 @@ function prevStep() {
 function renderSummary() {
     const summary = document.getElementById('summary-container');
     if (!summary) return;
+
+    if (installConfig.targetProject === 'licensing') {
+        summary.innerHTML =
+            '<strong>🛡️ Proyek Target:</strong> Server Lisensi Terisolasi (<code>licensing</code>)<br>' +
+            '<strong>📌 Target Server:</strong> LINUX (' + installConfig.vpsIp + ' | User: ' + installConfig.vpsUser + ')<br>' +
+            '<strong>🔑 SSH Key:</strong> ' + (installConfig.vpsKeyPath || installConfig.vpsKeyChoice || 'ls-key.pem') + '<br>' +
+            '<strong>🌐 Domain Utama Server Lisensi:</strong> ' + installConfig.targetDomain + '<br>' +
+            '<strong>☁️ Cloudflare API Token:</strong> ' + (installConfig.cfToken ? 'Terkonfigurasi (DNS-01 Caddy SSL)' : 'Gunakan bawaan .env / standar') + '<br>' +
+            '<strong>🗄️ Database PostgreSQL:</strong> ' + (installConfig.postgresMode === 'Y' ? 'Otomatis Install Lokal' : 'Database Eksisting') + ' (' + installConfig.dbUrl + ')<br>' +
+            '<strong>📦 Komponen Terpasang:</strong> Node.js 20, PM2, Caddy, WireGuard VPN, SNMPd, & Prisma Schema Sync';
+        return;
+    }
 
     let scenarioLabel = '🌐 saas-public (Cloud VPS Multi-Tenant, Let\'s Encrypt SSL)';
     if (installConfig.deployScenario === 'saas-local') {
@@ -745,5 +746,5 @@ function startInstallation() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    selectScenario(installConfig.deployScenario || 'saas-public');
+    selectScenario(installConfig.deployScenario || 'saas-local');
 });

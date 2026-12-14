@@ -87,6 +87,20 @@
                     <div class="card-desc" style="margin-top: 6px;">Mendukung VM Proxmox / Bare-Metal Server Sekolah maupun Cloud VPS dengan performa tinggi, Kernel Sysctl Tuning, dan Multi-Node Cluster Readiness.</div>
                 </div>
 
+                <div class="form-group" style="margin-bottom: 18px;">
+                    <label>Pilih Proyek yang Akan Di-install</label>
+                    <div class="card-grid" style="grid-template-columns: repeat(2, 1fr); margin-top: 8px;">
+                        <div class="selection-card selected" id="card-proj-absenta" onclick="selectTargetProject('absenta')">
+                            <div class="card-title">🏫 Platform Absenta (absenta)</div>
+                            <div class="card-desc">Install aplikasi sekolah Absenta (Backend, Frontend, PostgreSQL, Redis, Nginx/Caddy).</div>
+                        </div>
+                        <div class="selection-card" id="card-proj-licensing" onclick="selectTargetProject('licensing')">
+                            <div class="card-title">🛡️ Server Lisensi (licensing)</div>
+                            <div class="card-desc">Install Server Lisensi terisolasi (API, WireGuard, Caddy SSL, PostgreSQL, SNMP).</div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Detail VPS Linux (Dynamic) -->
                 <div id="vps-details-form" style="margin-top: 25px; border-top: 1px solid var(--glass-border); padding-top: 20px;">
                     <div class="form-row">
@@ -104,6 +118,7 @@
                         <label for="vps-key-select">Pilih File SSH Private Key (.pem)</label>
                         <select id="vps-key-select" onchange="handleKeySelection()">
                             <option value="nginxonly.pem">🔑 Gunakan Default Key (nginxonly.pem di folder deployer)</option>
+                            <option value="ls-key.pem">🛡️ Gunakan Licensing Key (ls-key.pem di folder deployer)</option>
                             <option value="upload">📁 Upload File SSH Key (.pem) Baru...</option>
                         </select>
                     </div>
@@ -144,25 +159,35 @@
                     <div id="domain-helper-tip" style="font-size: 12px; color: var(--text-muted); margin-top: 6px; line-height: 1.5;"></div>
                 </div>
 
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="backend-port">Port Backend App</label>
-                        <input type="text" id="backend-port" value="3003">
+                <div id="absenta-ports-group">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="backend-port">Port Backend App</label>
+                            <input type="text" id="backend-port" value="3003">
+                        </div>
+                        <div class="form-group">
+                            <label for="frontend-port">Port Frontend Web</label>
+                            <input type="text" id="frontend-port" value="5175">
+                        </div>
                     </div>
-                    <div class="form-group">
-                        <label for="frontend-port">Port Frontend Web</label>
-                        <input type="text" id="frontend-port" value="5175">
+
+                    <div class="form-group" style="margin-top: 15px;">
+                        <label for="platform-timezone">Zona Waktu Platform (Timezone)</label>
+                        <select id="platform-timezone">
+                            <option value="Asia/Jakarta" selected>🇮🇩 Asia/Jakarta (WIB - Indonesia Barat, UTC+7)</option>
+                            <option value="Asia/Makassar">🇮🇩 Asia/Makassar (WITA - Indonesia Tengah, UTC+8)</option>
+                            <option value="Asia/Jayapura">🇮🇩 Asia/Jayapura (WIT - Indonesia Timur, UTC+9)</option>
+                            <option value="Asia/Singapore">🇸🇬 Asia/Singapore (UTC+8)</option>
+                        </select>
                     </div>
                 </div>
 
-                <div class="form-group" style="margin-top: 15px;">
-                    <label for="platform-timezone">Zona Waktu Platform (Timezone)</label>
-                    <select id="platform-timezone">
-                        <option value="Asia/Jakarta" selected>🇮🇩 Asia/Jakarta (WIB - Indonesia Barat, UTC+7)</option>
-                        <option value="Asia/Makassar">🇮🇩 Asia/Makassar (WITA - Indonesia Tengah, UTC+8)</option>
-                        <option value="Asia/Jayapura">🇮🇩 Asia/Jayapura (WIT - Indonesia Timur, UTC+9)</option>
-                        <option value="Asia/Singapore">🇸🇬 Asia/Singapore (UTC+8)</option>
-                    </select>
+                <div id="licensing-cf-group" style="display: none; margin-top: 15px;">
+                    <div class="form-group">
+                        <label for="cf-token">Cloudflare API Token (Opsional untuk SSL Wildcard Caddy)</label>
+                        <input type="password" id="cf-token" placeholder="Kosongkan jika menggunakan nilai bawaan .env atau HTTP/SSL standar">
+                        <small style="color: var(--text-muted); display: block; margin-top: 4px;">Digunakan oleh Caddy di Server Lisensi untuk penerbitan sertifikat wildcard DNS-01.</small>
+                    </div>
                 </div>
             </div>
 
@@ -190,23 +215,25 @@
                     <input type="text" id="db-url" value="postgresql://postgres:123123123@localhost:5432/absensi" placeholder="postgresql://user:pass@host:5432/dbname">
                 </div>
 
-                <div class="form-group" style="margin-top: 20px;">
-                    <label>Instalasi Redis Server?</label>
-                    <div class="card-grid" style="grid-template-columns: repeat(2, 1fr); margin-top: 8px;">
-                        <div class="selection-card selected" id="card-redis-yes" onclick="setRedisMode('Y')">
-                            <div class="card-title">⚡ Otomatis Pasang Redis (Rekomendasi)</div>
-                            <div class="card-desc">Pasang redis-server lokal di VPS untuk performa caching maksimal.</div>
-                        </div>
-                        <div class="selection-card" id="card-redis-no" onclick="setRedisMode('N')">
-                            <div class="card-title">⚪ Lewati / Redis Eksternal</div>
-                            <div class="card-desc">Jangan pasang redis lokal atau gunakan server Redis terpisah.</div>
+                <div id="redis-section-group">
+                    <div class="form-group" style="margin-top: 20px;">
+                        <label>Instalasi Redis Server?</label>
+                        <div class="card-grid" style="grid-template-columns: repeat(2, 1fr); margin-top: 8px;">
+                            <div class="selection-card selected" id="card-redis-yes" onclick="setRedisMode('Y')">
+                                <div class="card-title">⚡ Otomatis Pasang Redis (Rekomendasi)</div>
+                                <div class="card-desc">Pasang redis-server lokal di VPS untuk performa caching maksimal.</div>
+                            </div>
+                            <div class="selection-card" id="card-redis-no" onclick="setRedisMode('N')">
+                                <div class="card-title">⚪ Lewati / Redis Eksternal</div>
+                                <div class="card-desc">Jangan pasang redis lokal atau gunakan server Redis terpisah.</div>
+                            </div>
                         </div>
                     </div>
-                </div>
 
-                <div class="form-group" id="redis-url-group" style="display: none; margin-top: 10px;">
-                    <label for="redis-url">Redis Connection URL</label>
-                    <input type="text" id="redis-url" value="redis://localhost:6379" placeholder="redis://localhost:6379">
+                    <div class="form-group" id="redis-url-group" style="display: none; margin-top: 10px;">
+                        <label for="redis-url">Redis Connection URL</label>
+                        <input type="text" id="redis-url" value="redis://localhost:6379" placeholder="redis://localhost:6379">
+                    </div>
                 </div>
 
                 <div style="display: flex; gap: 10px; margin-top: 15px; flex-wrap: wrap;">
@@ -523,8 +550,11 @@
                             </div>
                         </div>
 
-                        <button class="btn btn-primary" style="width: 100%; justify-content: center; padding: 13px; font-size: 14px; font-weight: 800; box-shadow: 0 4px 15px rgba(139, 92, 246, 0.4);" onclick="runWorkspaceQuickUpdate()">
+                        <button class="btn btn-primary" style="width: 100%; justify-content: center; padding: 13px; font-size: 14px; font-weight: 800; box-shadow: 0 4px 15px rgba(139, 92, 246, 0.4);" onclick="runWorkspaceQuickUpdate(false)">
                             ⚡ Quick Update Sekarang
+                        </button>
+                        <button class="btn btn-secondary" style="width: 100%; justify-content: center; padding: 10px 13px; font-size: 12.5px; font-weight: 700; border-color: rgba(56, 189, 248, 0.45); color: #38bdf8; background: rgba(56, 189, 248, 0.1);" onclick="runWorkspaceQuickUpdate(true)" title="Skip Backend, Prisma, &amp; System Tuning — hanya build absenta_frontend &amp; reload frontend PM2">
+                            🎨 Quick Update Frontend Only
                         </button>
                         <button class="workspace-action-btn" onclick="openWorkspaceDomainModal()">
                             <span>🌐 Guided Ganti Domain</span>
@@ -533,6 +563,10 @@
                         <button class="workspace-action-btn" onclick="runWorkspaceSeedWilayah()">
                             <span>🗺️ Seed Full Wilayah</span>
                             <span style="color: #34d399; font-size: 11px;">Postgres DB ↗</span>
+                        </button>
+                        <button class="workspace-action-btn" onclick="openWorkspaceBackupModal()" style="border-color: rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.1);">
+                            <span>💾 Backup DB &amp; Redis</span>
+                            <span style="color: #34d399; font-size: 11px;">pg_dump + Lokal ↗</span>
                         </button>
                     </div>
 
@@ -891,6 +925,9 @@
                 <button class="btn btn-secondary" id="btn-run-cluster-switch" type="button" onclick="runClusterDeployment(true)" style="border-color: rgba(52,211,153,0.5); color: #34d399;">
                     ⚡ 2A. Update Saklar Load Balancer Saja (3 Detik)
                 </button>
+                <select id="cluster-target-2b" title="Pilih apakah 2B memprovision seluruh node atau hanya 1 node tertentu (misal node baru)" style="background: rgba(15,23,42,0.85); color: #e2e8f0; border: 1px solid rgba(139,92,246,0.55); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; font-weight: 600; outline: none; cursor: pointer;">
+                    <option value="">🌐 Target 2B: Semua Node</option>
+                </select>
                 <button class="btn btn-primary" id="btn-run-cluster-deploy" type="button" onclick="runClusterDeployment(false)">
                     🚀 2B. Provisioning Penuh &amp; Sync Zero-Touch .env
                 </button>
@@ -1236,13 +1273,15 @@
 <!-- @@include('modals/tuning-modal.html') -->
 <!-- @@include('modals/iops-modal.html') -->
 <!-- @@include('modals/purge-modal.html') -->
+<!-- @@include('modals/backup-modal.html') -->
 
 <script src="/js/preset-picker.js?v=20261127_v5"></script>
 <script src="/js/app.js?v=20261127_v5"></script>
-<script src="/js/wizard.js?v=20261127_v5"></script>
+<script src="/js/wizard.js?v=20261214_v6"></script>
 <script src="/js/presets/capacity-calc.js?v=20260919_v5"></script>
 <script src="/js/presets/audit-report-pdf.js?v=20260919_v5"></script>
 <script src="/js/presets/benchmark-iops.js?v=20260919_v5"></script>
+<script src="/js/presets/backup-db.js?v=20261201_v1"></script>
 <script src="/js/presets/presets-ui.js?v=20260919_v5"></script>
 <script src="/js/presets/presets-runner.js?v=20260919_v5"></script>
 <script src="/js/presets.js?v=20260919_v5"></script>

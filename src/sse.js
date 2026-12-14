@@ -72,6 +72,7 @@ function handleStreamQuickUpdate(req, res, parsedUrl) {
     }
     const buildMode = preset.buildMode || 'remote'; // 'remote', 'local', atau 'skip'
     const obfuscateMode = preset.obfuscate || 'N'; // 'N' = Trial & Error (Off), 'Y' = Proteksi HKI (On)
+    const frontendOnly = parsedUrl.searchParams.get('frontendOnly') === 'true' || parsedUrl.searchParams.get('frontendOnly') === '1';
     const psArgs = [
         '-ExecutionPolicy', 'Bypass',
         '-File', path.join(ROOT_DIR, 'easy-update-remote.ps1'),
@@ -84,6 +85,9 @@ function handleStreamQuickUpdate(req, res, parsedUrl) {
         '-BuildMode', buildMode,
         '-Obfuscate', obfuscateMode
     ];
+    if (frontendOnly) {
+        psArgs.push('-FrontendOnly');
+    }
 
     const projectLabel = preset.project === 'licensing' ? 'Server Lisensi' : (preset.project === 'undangan' ? 'Project Undangan Digital' : (preset.project === 'rekber' ? 'Project Rekening Bersama' : 'Project Absenta'));
     const buildModeLabel = buildMode === 'skip'
@@ -92,7 +96,8 @@ function handleStreamQuickUpdate(req, res, parsedUrl) {
             ? '🖥️ Local Build + SCP ke VPS'
             : '☁️ Remote Build di VPS';
     const obfLabel = obfuscateMode === 'Y' ? '🛡️ Aktif (Proteksi HKI Rilis)' : '⚡ Nonaktif (Build Cepat Trial & Error)';
-    const logMsg = `[QUICK_UPDATE] Memulai Quick Update ke Server Target: ${preset.name} (${preset.vpsIp})\nProyek: ${projectLabel}\nMode Build: ${buildModeLabel}\nObfuscation (Pengacakan): ${obfLabel}\nCommand: powershell.exe ${psArgs.join(' ')}\n\n`;
+    const scopeLabel = frontendOnly ? '🎨 Frontend Only (Skip Backend, Prisma & Tuning)' : '📦 Full Stack (Smart Build)';
+    const logMsg = `[QUICK_UPDATE] Memulai Quick Update ke Server Target: ${preset.name} (${preset.vpsIp})\nProyek: ${projectLabel}\nCakupan: ${scopeLabel}\nMode Build: ${buildModeLabel}\nObfuscation (Pengacakan): ${obfLabel}\nCommand: powershell.exe ${psArgs.join(' ')}\n\n`;
     res.write(`data: ${logMsg.replace(/\n/g, '\ndata: ')}\n\n`);
 
 
@@ -230,9 +235,32 @@ function handleStreamInstall(req, res, installParams) {
     });
 
     const targetOS = installParams.targetOS || 'linux';
+    const targetProject = installParams.targetProject || 'absenta';
     let psArgs = [];
 
-    if (targetOS === 'linux') {
+    if (targetOS === 'linux' && targetProject === 'licensing') {
+        const rawKey = installParams.vpsKeyPath || installParams.vpsKeyChoice || 'ls-key.pem';
+        let keyPath = rawKey;
+        try {
+            keyPath = createSafeKeyFile(rawKey);
+        } catch (e) {
+            keyPath = path.isAbsolute(rawKey) ? rawKey : path.join(ROOT_DIR, rawKey);
+        }
+
+        psArgs = [
+            '-ExecutionPolicy', 'Bypass',
+            '-File', path.join(ROOT_DIR, 'deploy-licensing-remote.ps1'),
+            '-Silent',
+            '-TargetIP', installParams.vpsIp || '',
+            '-TargetUser', installParams.vpsUser || 'asepsuryadi',
+            '-KeyPath', keyPath,
+            '-SudoPass', installParams.vpsSudoPass || '',
+            '-TargetDomain', installParams.targetDomain || 'api.absenta.id',
+            '-CfToken', installParams.cfToken || '',
+            '-DbUrl', installParams.dbUrl || 'postgresql://postgres:123123123@localhost:5432/orkestrator_licensing',
+            '-InstallPostgres', installParams.postgresMode || 'Y'
+        ];
+    } else if (targetOS === 'linux') {
         const rawKey = installParams.vpsKeyPath || installParams.vpsKeyChoice || 'nginxonly.pem';
         let keyPath = rawKey;
         try {
@@ -346,6 +374,7 @@ function handleStreamClusterInstall(req, res, parsedUrl) {
     const rawKey = parsedUrl.searchParams.get('keyPath') || defaultKey;
     const sudoPass = parsedUrl.searchParams.get('sudoPass') || defaultSudo;
     const switchOnly = parsedUrl.searchParams.get('switchOnly') === 'true';
+    const targetNodes = (parsedUrl.searchParams.get('targetNodes') || '').trim();
 
     let keyPath = rawKey;
     try {
@@ -374,9 +403,13 @@ function handleStreamClusterInstall(req, res, parsedUrl) {
     ];
     if (switchOnly) {
         psArgs.push('-SwitchOnly');
+    } else if (targetNodes) {
+        psArgs.push('-TargetProvisionNodes', targetNodes);
     }
 
-    const modeDesc = switchOnly ? '⚡ Update Saklar Load Balancer Instan (Switch-Only)' : '🚀 Full Multi-Node Provisioning & Zero-Touch .env Sync';
+    const modeDesc = switchOnly
+        ? '⚡ Update Saklar Load Balancer Instan (Switch-Only)'
+        : (targetNodes ? `🎯 Provisioning Selektif (2B) — Node [${targetNodes}]` : '🚀 Full Multi-Node Provisioning & Zero-Touch .env Sync');
     const logMsg = `[CLUSTER_DEPLOY] Memulai ${modeDesc}...\nAPI Nodes: ${apiNodes.join(', ')}\nWA Node: ${waNode}\nLoad Balancer: ${loadBalancerNode}\nDB Node: ${dbNode}\n\n`;
     res.write(`data: ${logMsg.replace(/\n/g, '\ndata: ')}\n\n`);
 
