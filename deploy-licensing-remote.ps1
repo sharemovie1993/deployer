@@ -398,7 +398,7 @@ fi
 # Konfigurasi Sysctl Forwarding & Sudo Passwordless untuk WireGuard
 echo '$SUDO_PASS' | sudo -S sysctl -w net.ipv4.ip_forward=1
 echo "net.ipv4.ip_forward=1" | sudo tee -a /etc/sysctl.conf
-echo "$NEW_USER ALL=(ALL) NOPASSWD: /usr/bin/wg-quick, /usr/bin/wg, /usr/sbin/wg-quick, /usr/sbin/wg" > /tmp/90-wireguard
+echo "$NEW_USER ALL=(ALL) NOPASSWD: /usr/bin/wg-quick, /usr/bin/wg, /usr/sbin/wg-quick, /usr/sbin/wg, /usr/local/bin/add-wg-peer.sh, /usr/bin/python3" > /tmp/90-wireguard
 echo '$SUDO_PASS' | sudo -S cp /tmp/90-wireguard /etc/sudoers.d/90-wireguard
 echo '$SUDO_PASS' | sudo -S chown root:root /etc/sudoers.d/90-wireguard
 echo '$SUDO_PASS' | sudo -S chmod 440 /etc/sudoers.d/90-wireguard
@@ -560,6 +560,10 @@ pm2 save
 
 USER_HOME=`$(eval echo ~${NEW_USER})
 echo '$SUDO_PASS' | sudo -S env PATH=`${PATH}:/usr/bin /usr/lib/node_modules/pm2/bin/pm2 startup systemd -u $NEW_USER --hp "`$USER_HOME" || true
+if [ -f "/var/www/$TARGET_SUBDIR/scripts/add-wg-peer.sh" ]; then
+    echo '$SUDO_PASS' | sudo -S cp /var/www/$TARGET_SUBDIR/scripts/add-wg-peer.sh /usr/local/bin/add-wg-peer.sh
+    echo '$SUDO_PASS' | sudo -S chmod +x /usr/local/bin/add-wg-peer.sh
+fi
 echo '$SUDO_PASS' | sudo -S node scripts/sync-caddy.js
 echo '$SUDO_PASS' | sudo -S systemctl enable wg-quick@wg0
 echo '$SUDO_PASS' | sudo -S systemctl restart wg-quick@wg0 || true
