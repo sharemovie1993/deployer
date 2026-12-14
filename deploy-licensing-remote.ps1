@@ -439,6 +439,12 @@ echo '$SUDO_PASS' | sudo -S systemctl enable snmpd
 echo '$SUDO_PASS' | sudo -S systemctl restart snmpd
 
 # ============================================================
+# SETUP FREERADIUS + POSTGRESQL (HOTSPOT RADIUS)
+# ============================================================
+echo "Menginstal dan mengonfigurasi FreeRADIUS + PostgreSQL..."
+echo '$SUDO_PASS' | sudo -S DEBIAN_FRONTEND=noninteractive apt-get install -y freeradius freeradius-postgresql || echo "FreeRADIUS gagal diinstal, dilewati."
+
+# ============================================================
 # SETUP SOFTETHER VPN SERVER (OPENVPN, SSTP, L2TP UNTUK ROS v6)
 # ============================================================
 if command -v vpncmd &>/dev/null; then
@@ -534,7 +540,7 @@ if ! echo '$SUDO_PASS' | sudo -S test -f /etc/wireguard/privatekey; then
     wg genkey | tee privatekey | wg pubkey | tee publickey > /dev/null
     PRV_KEY=`$(cat privatekey)
     echo "[Interface]" > wg0.conf
-    echo "Address = 10.0.0.1/24" >> wg0.conf
+    echo "Address = 10.0.0.1/22" >> wg0.conf
     echo "SaveConfig = true" >> wg0.conf
     echo "ListenPort = 51820" >> wg0.conf
     echo "PrivateKey = `$PRV_KEY" >> wg0.conf
@@ -571,6 +577,61 @@ echo '$SUDO_PASS' | sudo -S systemctl restart wg-quick@wg0 || true
 # Verifikasi Caddy & Caddyfile
 echo '$SUDO_PASS' | sudo -S systemctl enable caddy
 echo '$SUDO_PASS' | sudo -S systemctl restart caddy
+
+# Konfigurasi FreeRADIUS ke PostgreSQL orkestrator_licensing
+if command -v freeradius &>/dev/null; then
+    DB_HOST=`$(python3 -c 'import sys,urllib.parse as u; print(u.urlparse(sys.argv[1]).hostname or "127.0.0.1")' "$DB_URL")
+    DB_PORT=`$(python3 -c 'import sys,urllib.parse as u; print(u.urlparse(sys.argv[1]).port or 5432)' "$DB_URL")
+    DB_USER=`$(python3 -c 'import sys,urllib.parse as u; print(u.urlparse(sys.argv[1]).username or "postgres")' "$DB_URL")
+    DB_PASS=`$(python3 -c 'import sys,urllib.parse as u; print(u.urlparse(sys.argv[1]).password or "123123123")' "$DB_URL")
+    DB_NAME_RAD=`$(python3 -c 'import sys,urllib.parse as u; print(u.urlparse(sys.argv[1]).path.lstrip("/").split("?")[0] or "orkestrator_licensing")' "$DB_URL")
+
+    echo '$SUDO_PASS' | sudo -S ln -sf /etc/freeradius/3.0/mods-available/sql /etc/freeradius/3.0/mods-enabled/sql
+    echo '$SUDO_PASS' | sudo -S tee /etc/freeradius/3.0/mods-available/sql > /dev/null << RADEOF
+sql {
+    driver = "rlm_sql_postgresql"
+    dialect = "postgresql"
+    server = "`${DB_HOST}"
+    port = `${DB_PORT}
+    login = "`${DB_USER}"
+    password = "`${DB_PASS}"
+    radius_db = "`${DB_NAME_RAD}"
+    acct_table1 = "radacct"
+    acct_table2 = "radacct"
+    postauth_table = "radpostauth"
+    authcheck_table = "radcheck"
+    groupcheck_table = "radgroupcheck"
+    authreply_table = "radreply"
+    groupreply_table = "radgroupreply"
+    usergroup_table = "radusergroup"
+    client_table = "nas"
+    group_attribute = "SQL-Group"
+    read_clients = yes
+    delete_stale_sessions = yes
+    pool {
+        start = 5
+        min = 4
+        max = 10
+        spare = 3
+        uses = 0
+        retry_delay = 30
+        lifetime = 0
+        idle_timeout = 60
+    }
+    \$INCLUDE \${modconfdir}/\${.:name}/main/\${dialect}/queries.conf
+}
+RADEOF
+    echo '$SUDO_PASS' | sudo -S chown root:freerad /etc/freeradius/3.0/mods-available/sql
+    echo '$SUDO_PASS' | sudo -S chmod 640 /etc/freeradius/3.0/mods-available/sql
+    for site in /etc/freeradius/3.0/sites-available/default /etc/freeradius/3.0/sites-available/inner-tunnel; do
+        if [ -f "`$site" ]; then
+            echo '$SUDO_PASS' | sudo -S sed -i 's/^[[:space:]]*#[[:space:]]*sql`$/\tsql/' "`$site"
+            echo '$SUDO_PASS' | sudo -S sed -i 's/^[[:space:]]*-sql`$/\tsql/' "`$site"
+        fi
+    done
+    echo '$SUDO_PASS' | sudo -S systemctl enable freeradius || true
+    echo '$SUDO_PASS' | sudo -S systemctl restart freeradius || true
+fi
 "@
 
 Run-RemoteScript -ScriptContent $setupScript -KeyPath $SAFE_NEW_KEY -TargetUser $NEW_USER -TargetIP $NEW_IP
