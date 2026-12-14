@@ -249,12 +249,13 @@ if ($preDeployChoice -eq "2" -or $preDeployChoice -eq "3") {
 # FASE PARAMETER SPESIFIK SERVER LISENSI
 # ============================================================
 $localEnvPath = Join-Path $PSScriptRoot "..\Project-Server-Lisensi\.env"
-$defaultDomain = Get-EnvValue -Path $localEnvPath -Key "MAIN_DOMAIN" -DefaultValue "api.absenta.id"
+$defaultDomain = Get-EnvValue -Path $localEnvPath -Key "MAIN_DOMAIN" -DefaultValue "absenta.id"
 $defaultCfToken = Get-EnvValue -Path $localEnvPath -Key "CLOUDFLARE_API_TOKEN" -DefaultValue ""
 $defaultDbUrl = Get-EnvValue -Path $localEnvPath -Key "DATABASE_URL" -DefaultValue "postgresql://postgres:123123123@localhost:5432/orkestrator_licensing"
 
 if ($Silent) {
     $TARGET_DOMAIN = if ([string]::IsNullOrWhiteSpace($TargetDomain)) { $defaultDomain } else { $TargetDomain.Trim() }
+    if ($TARGET_DOMAIN -match "^api\.(.+)$") { $TARGET_DOMAIN = $Matches[1] }
     $CF_TOKEN = if ([string]::IsNullOrWhiteSpace($CfToken)) { $defaultCfToken } else { $CfToken.Trim() }
     $INSTALL_POSTGRES = if ($InstallPostgres -match "^[nN]$") { "N" } else { "Y" }
     $DB_URL = if ([string]::IsNullOrWhiteSpace($DbUrl)) { "postgresql://postgres:123123123@localhost:5432/orkestrator_licensing" } else { $DbUrl.Trim() }

@@ -189,10 +189,14 @@
 
                 <div id="licensing-cf-group" style="display: none; margin-top: 15px;">
                     <div class="form-group">
-                        <label for="cf-token">Cloudflare API Token (Opsional untuk SSL Wildcard Caddy)</label>
-                        <input type="password" id="cf-token" placeholder="Kosongkan jika menggunakan nilai bawaan .env atau HTTP/SSL standar">
-                        <small style="color: var(--text-muted); display: block; margin-top: 4px;">Digunakan oleh Caddy di Server Lisensi untuk penerbitan sertifikat wildcard DNS-01.</small>
+                        <label for="cf-token">Cloudflare API Token (Opsional untuk SSL Wildcard Caddy & Auto-DNS)</label>
+                        <input type="password" id="cf-token" placeholder="Masukkan API Token Cloudflare (Zone:DNS:Edit)">
+                        <small style="color: var(--text-muted); display: block; margin-top: 4px;">Digunakan oleh Caddy untuk SSL wildcard DNS-01 dan otomatis mengarahkan DNS A record <code>api.&lt;domain&gt;</code> ke IP VPS target.</small>
                     </div>
+                    <button class="btn btn-secondary" type="button" onclick="syncCloudflareDnsFromWizard()" style="background: rgba(56, 189, 248, 0.15); border-color: #38bdf8; color: #38bdf8;">
+                        ☁️ Auto-Arahkan DNS api.&lt;domain&gt; ke IP VPS
+                    </button>
+                    <div id="cf-dns-alert" class="alert-box"></div>
                 </div>
             </div>
 
@@ -1282,7 +1286,7 @@
 
 <script src="/js/preset-picker.js?v=20261127_v5"></script>
 <script src="/js/app.js?v=20261127_v5"></script>
-<script src="/js/wizard.js?v=20261214_v7"></script>
+<script src="/js/wizard.js?v=20261214_v8"></script>
 <script src="/js/presets/capacity-calc.js?v=20260919_v5"></script>
 <script src="/js/presets/audit-report-pdf.js?v=20260919_v5"></script>
 <script src="/js/presets/benchmark-iops.js?v=20260919_v5"></script>

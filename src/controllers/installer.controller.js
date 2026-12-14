@@ -672,6 +672,100 @@ function handleConfirmMigrationOtp(req, res) {
     });
 }
 
+async function handleSyncCloudflareDns(req, res) {
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', async () => {
+        try {
+            const data = JSON.parse(body || '{}');
+            const cfToken = (data.cfToken || '').trim();
+            const rawDomain = (data.domain || 'absenta.id').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+            const rootDomain = rawDomain.startsWith('api.') ? rawDomain.slice(4) : rawDomain;
+            const targetIp = (data.targetIp || '').trim();
+            const subdomains = Array.isArray(data.subdomains) && data.subdomains.length > 0 ? data.subdomains : ['api'];
+            const proxied = Boolean(data.proxied);
+
+            if (!cfToken) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ success: false, message: 'Cloudflare API Token wajib diisi.' }));
+            }
+            if (!rootDomain || !targetIp) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ success: false, message: 'Domain induk dan IP VPS target wajib diisi.' }));
+            }
+
+            const cfHeaders = {
+                'Authorization': `Bearer ${cfToken}`,
+                'Content-Type': 'application/json'
+            };
+
+            const zoneRes = await fetch(`https://api.cloudflare.com/client/v4/zones?name=${encodeURIComponent(rootDomain)}`, {
+                headers: cfHeaders,
+                signal: AbortSignal.timeout(10000)
+            });
+            const zoneJson = await zoneRes.json();
+            if (!zoneJson.success || !Array.isArray(zoneJson.result) || zoneJson.result.length === 0) {
+                const errMsg = zoneJson.errors?.[0]?.message || `Zone '${rootDomain}' tidak ditemukan atau token tidak memiliki akses.`;
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ success: false, message: `Gagal membaca Zone Cloudflare: ${errMsg}` }));
+            }
+
+            const zoneId = zoneJson.result[0].id;
+            const updatedRecords = [];
+
+            for (const sub of subdomains) {
+                const fqdn = sub === '@' ? rootDomain : `${sub}.${rootDomain}`;
+                const listRes = await fetch(`https://api.cloudflare.com/client/v4/zones/${zoneId}/dns_records?type=A&name=${encodeURIComponent(fqdn)}`, {
+                    headers: cfHeaders,
+                    signal: AbortSignal.timeout(10000)
+                });
+                const listJson = await listRes.json();
+                const existing = Array.isArray(listJson.result) && listJson.result.length > 0 ? listJson.result[0] : null;
+
+                const payload = {
+                    type: 'A',
+                    name: fqdn,
+                    content: targetIp,
+                    ttl: 1,
+                    proxied
+                };
+
+                const writeUrl = existing
+                    ? `https://api.cloudflare.com/client/v4/zones/${zoneId}/dns_records/${existing.id}`
+                    : `https://api.cloudflare.com/client/v4/zones/${zoneId}/dns_records`;
+                const writeRes = await fetch(writeUrl, {
+                    method: existing ? 'PUT' : 'POST',
+                    headers: cfHeaders,
+                    body: JSON.stringify(payload),
+                    signal: AbortSignal.timeout(10000)
+                });
+                const writeJson = await writeRes.json();
+                if (!writeJson.success) {
+                    const errMsg = writeJson.errors?.[0]?.message || 'Gagal menyimpan DNS record';
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    return res.end(JSON.stringify({ success: false, message: `Cloudflare DNS error (${fqdn}): ${errMsg}` }));
+                }
+                updatedRecords.push({
+                    fqdn,
+                    action: existing ? 'updated' : 'created',
+                    ip: targetIp,
+                    proxied
+                });
+            }
+
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+                success: true,
+                message: `DNS Cloudflare berhasil diarahkan ke ${targetIp} (${updatedRecords.map(r => r.fqdn).join(', ')}).`,
+                records: updatedRecords
+            }));
+        } catch (e) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, message: `Error Cloudflare API: ${e.message}` }));
+        }
+    });
+}
+
 module.exports = {
     handleBrowseFile,
     handleTestSsh,
@@ -683,5 +777,6 @@ module.exports = {
     handleConfirmMigrationOtp,
     handleSaveConfig,
     handleTestClusterNodes,
-    handleTestLoadBalancer
+    handleTestLoadBalancer,
+    handleSyncCloudflareDns
 };

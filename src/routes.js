@@ -3,13 +3,14 @@ const path = require('path');
 
 const { handleGetPresets, handleSavePreset, handleDeletePreset } = require('./controllers/preset.controller');
 const { handleTestConnection, handleFixPortConflict, handleCheckDomainConfig } = require('./controllers/connection.controller');
-const { handleServerHealth, handlePm2List, handleRestartService, handleFlushPm2Logs } = require('./controllers/health.controller');
+const { handleServerHealth, handleGatewayHealth, handleSmartHealth, handlePm2List, handleRestartService, handleFlushPm2Logs } = require('./controllers/health.controller');
 const { handleAuditTunnels, handleFixTunnels, handleCleanGhostTunnels, handleRemoveSelectedTunnel, handleWatchdogStatus } = require('./controllers/tunnel.controller');
-const { handleBrowseFile, handleTestSsh, handleTestDb, handleCreateDb, handleRegisterLicense, handleVerifyLicense, handleRequestMigrationOtp, handleConfirmMigrationOtp, handleSaveConfig, handleTestClusterNodes, handleTestLoadBalancer } = require('./controllers/installer.controller');
+const { handleBrowseFile, handleTestSsh, handleTestDb, handleCreateDb, handleRegisterLicense, handleVerifyLicense, handleRequestMigrationOtp, handleConfirmMigrationOtp, handleSaveConfig, handleTestClusterNodes, handleTestLoadBalancer, handleSyncCloudflareDns } = require('./controllers/installer.controller');
 const { handleAuditHardeningTuning } = require('./controllers/audit.controller');
 const { handleBenchmarkIops } = require('./controllers/benchmark.controller');
 const { handleGetGitStatus } = require('./controllers/git.controller');
 const { handleStreamCbtStressTest, handleStopCbtStressTest } = require('./controllers/stress.controller');
+const { handleRunBackup, handleListBackups, handleDownloadBackup, handleGetBackupSchedule, handleSaveBackupSchedule } = require('./controllers/backup.controller');
 
 const {
     handleStreamQuickUpdate,
@@ -114,6 +115,8 @@ function handleRequest(req, res) {
 
     // 3. System Health & PM2 Management
     if (pathname === '/api/server-health' && (req.method === 'GET' || req.method === 'POST')) return handleServerHealth(req, res, parsedUrl);
+    if (pathname === '/api/gateway-health' && (req.method === 'GET' || req.method === 'POST')) return handleGatewayHealth(req, res, parsedUrl);
+    if (pathname === '/api/smart-health' && (req.method === 'GET' || req.method === 'POST')) return handleSmartHealth(req, res, parsedUrl);
     if (pathname === '/api/pm2-list' && (req.method === 'GET' || req.method === 'POST')) return handlePm2List(req, res, parsedUrl);
     if (pathname === '/api/restart-service' && (req.method === 'GET' || req.method === 'POST')) return handleRestartService(req, res, parsedUrl);
     if (pathname === '/api/flush-pm2-logs' && (req.method === 'GET' || req.method === 'POST')) return handleFlushPm2Logs(req, res, parsedUrl);
@@ -137,12 +140,20 @@ function handleRequest(req, res) {
     if (pathname === '/api/save-config' && req.method === 'POST') return handleSaveConfig(req, res);
     if (pathname === '/api/test-cluster-nodes' && req.method === 'POST') return handleTestClusterNodes(req, res);
     if (pathname === '/api/test-load-balancer' && req.method === 'POST') return handleTestLoadBalancer(req, res);
+    if (pathname === '/api/cloudflare/sync-dns' && req.method === 'POST') return handleSyncCloudflareDns(req, res);
     if (pathname === '/api/stream-cbt-stress' && req.method === 'GET') return handleStreamCbtStressTest(req, res, parsedUrl);
     if (pathname === '/api/stop-cbt-stress' && req.method === 'POST') return handleStopCbtStressTest(req, res);
 
     // 6. Hardening & Tuning Audit API
     if (pathname === '/api/audit-hardening-tuning' && (req.method === 'GET' || req.method === 'POST')) return handleAuditHardeningTuning(req, res, parsedUrl);
     if (pathname === '/api/benchmark-iops' && (req.method === 'GET' || req.method === 'POST')) return handleBenchmarkIops(req, res, parsedUrl);
+
+    // 6b. 1-Click Database (PostgreSQL) & Redis Backup API
+    if (pathname === '/api/backup-now' && (req.method === 'GET' || req.method === 'POST')) return handleRunBackup(req, res, parsedUrl);
+    if (pathname === '/api/backup-list' && req.method === 'GET') return handleListBackups(req, res, parsedUrl);
+    if (pathname === '/api/backup-download' && req.method === 'GET') return handleDownloadBackup(req, res, parsedUrl);
+    if (pathname === '/api/backup-schedule' && req.method === 'GET') return handleGetBackupSchedule(req, res, parsedUrl);
+    if (pathname === '/api/backup-schedule' && req.method === 'POST') return handleSaveBackupSchedule(req, res, parsedUrl);
 
     // 7. SSE Real-Time Stream Handlers
     if (pathname === '/api/stream-quick-update' && req.method === 'GET') return handleStreamQuickUpdate(req, res, parsedUrl);

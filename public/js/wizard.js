@@ -40,9 +40,7 @@ function selectTargetProject(project) {
 
     const domainInput = document.getElementById('target-domain');
     if (domainInput) {
-        if (isLic && (!domainInput.value || domainInput.value === 'absenta.id')) {
-            domainInput.value = 'api.absenta.id';
-        } else if (!isLic && domainInput.value === 'api.absenta.id') {
+        if (isLic && (!domainInput.value || domainInput.value === 'api.absenta.id')) {
             domainInput.value = 'absenta.id';
         }
     }
@@ -124,6 +122,47 @@ function selectScenario(_scenario) {
     if (schoolNameInput) schoolNameInput.placeholder = 'Contoh: SMKN 1 Plered / Absenta Node 1';
     if (labelAdminEmail) labelAdminEmail.innerText = 'Email Administrator Utama';
     if (adminEmailInput && !adminEmailInput.value) adminEmailInput.value = 'admin@absenta.id';
+}
+
+function syncCloudflareDnsFromWizard() {
+    const cfToken = (document.getElementById('cf-token')?.value || '').trim();
+    const domain = (document.getElementById('target-domain')?.value || '').trim() || 'absenta.id';
+    const targetIp = (document.getElementById('vps-ip')?.value || '').trim();
+    const alertBox = document.getElementById('cf-dns-alert');
+
+    if (!cfToken) {
+        alertBox.className = 'alert-box error';
+        alertBox.innerHTML = '❌ Masukkan Cloudflare API Token terlebih dahulu.';
+        return;
+    }
+    if (!targetIp) {
+        alertBox.className = 'alert-box error';
+        alertBox.innerHTML = '❌ IP VPS Target di Step 1 belum diisi.';
+        return;
+    }
+
+    alertBox.className = 'alert-box warning';
+    alertBox.innerHTML = '☁️ Mengarahkan DNS A Record di Cloudflare...';
+
+    fetch('/api/cloudflare/sync-dns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cfToken, domain, targetIp, subdomains: ['api'] })
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) {
+            alertBox.className = 'alert-box success';
+            alertBox.innerHTML = '✅ ' + data.message;
+        } else {
+            alertBox.className = 'alert-box error';
+            alertBox.innerHTML = '❌ ' + (data.message || 'Gagal memperbarui DNS Cloudflare.');
+        }
+    })
+    .catch(err => {
+        alertBox.className = 'alert-box error';
+        alertBox.innerHTML = '❌ Gagal menghubungi API Cloudflare: ' + err.message;
+    });
 }
 
 function setPostgresMode(mode) {
