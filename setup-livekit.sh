@@ -127,14 +127,22 @@ ENV_FILE="/var/www/project-absenta/absenta_backend/.env"
 if [ -f "$ENV_FILE" ]; then
   echo "🔗 Menyinkronkan LIVEKIT_* ke $ENV_FILE..."
   grep -q "^LIVEKIT_URL=" "$ENV_FILE" || echo "LIVEKIT_URL=ws://127.0.0.1:${LK_PORT}" >> "$ENV_FILE"
-  grep -q "^LIVEKIT_PUBLIC_URL=" "$ENV_FILE" || echo "LIVEKIT_PUBLIC_URL=ws://${LISTENING_IP}:${LK_PORT}" >> "$ENV_FILE"
+  grep -q "^LIVEKIT_PUBLIC_URL=" "$ENV_FILE" || echo "LIVEKIT_PUBLIC_URL=auto" >> "$ENV_FILE"
   grep -q "^LIVEKIT_API_KEY=" "$ENV_FILE" || echo "LIVEKIT_API_KEY=${LK_KEY}" >> "$ENV_FILE"
   grep -q "^LIVEKIT_API_SECRET=" "$ENV_FILE" || echo "LIVEKIT_API_SECRET=${LK_SECRET}" >> "$ENV_FILE"
+fi
+
+# 6. Tambahkan reverse proxy /livekit* ke /etc/caddy/Caddyfile jika Caddy terpasang dan belum ada
+CADDY_FILE="/etc/caddy/Caddyfile"
+if [ -f "$CADDY_FILE" ] && ! grep -q "/livekit" "$CADDY_FILE"; then
+  echo "🌐 Menambahkan proxy /livekit* ke $CADDY_FILE..."
+  sed -i "s|reverse_proxy /api/\*|handle_path /livekit* {\n        reverse_proxy 127.0.0.1:${LK_PORT}\n    }\n    reverse_proxy /api/*|" "$CADDY_FILE" || true
+  systemctl reload caddy 2>/dev/null || true
 fi
 
 echo "======================================================================"
 echo "  ✅ LIVEKIT SFU BERHASIL DIPASANG & AKTIF!"
 echo "  - LIVEKIT_URL        : ws://127.0.0.1:${LK_PORT}"
-echo "  - LIVEKIT_PUBLIC_URL : ws://${LISTENING_IP}:${LK_PORT}"
+echo "  - LIVEKIT_PUBLIC_URL : auto (ws/wss://<host>/livekit)"
 echo "  - LIVEKIT_API_KEY    : ${LK_KEY}"
 echo "======================================================================"
