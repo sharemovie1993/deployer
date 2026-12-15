@@ -1080,8 +1080,8 @@ chmod +x /tmp/setup-livekit-cluster.sh
 echo '$SudoPass' | sudo -S bash /tmp/setup-livekit-cluster.sh
 rm -f /tmp/setup-livekit-cluster.sh
 "@
-    $lkInstallOut = Run-RemoteScript -TargetIP $LoadBalancerNode -ScriptContent $lkSetupCmd -Silent
-    $lkCredOut = Run-RemoteScript -TargetIP $LoadBalancerNode -ScriptContent "grep -E '^\s+absenta_' /etc/livekit.yaml 2>/dev/null | head -n 1 || true" -Silent
+    Invoke-RemoteBash -TargetIP $LoadBalancerNode -ScriptContent $lkSetupCmd
+    $lkCredOut = & ssh -n -i "$KeyPath" -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o LogLevel=ERROR "${TargetUser}@${LoadBalancerNode}" "grep -E '^\s+absenta_' /etc/livekit.yaml 2>/dev/null | head -n 1 || true"
     $lkLine = ($lkCredOut | Out-String).Trim()
     if ($lkLine -match '([a-zA-Z0-9_]+)\s*:\s*([a-zA-Z0-9]+)') {
         $lkKey = $matches[1]
@@ -1098,7 +1098,7 @@ if [ -f "`$ENV_FILE" ]; then
     pm2 restart absenta-api:$BackendPort --update-env 2>/dev/null || true
 fi
 "@
-            Run-RemoteScript -TargetIP $nodeIp -ScriptContent $syncLkEnv -Silent | Out-Null
+            Invoke-RemoteBash -TargetIP $nodeIp -ScriptContent $syncLkEnv
         }
         Show-Log " ✅ LiveKit SFU aktif di $LoadBalancerNode & kredensial tersinkron ke seluruh $($ApiNodes.Count) API node." "Green"
     }
