@@ -951,6 +951,10 @@ echo "🔁 Memuat ulang PM2 (absenta-rfid-agent)..."
 pm2 restart absenta-rfid-agent 2>/dev/null || pm2 start ecosystem.config.js
 pm2 save || true
 
+if command -v ufw >/dev/null 2>&1 && run_sudo ufw status | grep -qi "Status: active"; then
+    run_sudo ufw allow 3090/tcp comment "Absenta RFID Agent Web UI" || true
+fi
+
 echo "================================================="
 echo "   QUICK UPDATE ABSENTA RFID AGENT SELESAI! 🚀   "
 echo "================================================="

@@ -154,6 +154,15 @@ if [ -n "`$STARTUP_CMD" ]; then
 fi
 
 pm2 status absenta-rfid-agent
+
+echo "9. Membuka port firewall UFW (jika UFW aktif)..."
+if command -v ufw >/dev/null 2>&1 && run_sudo ufw status | grep -qi "Status: active"; then
+    run_sudo ufw allow 3090/tcp comment "Absenta RFID Agent Web UI" || true
+    if [ "$ReaderMode" = "TCP_SERVER" ]; then
+        run_sudo ufw allow $portInt/tcp comment "Absenta RFID Reader TCP Server" || true
+    fi
+fi
+
 echo "=========================================================="
 echo "  ABSENTA RFID AGENT HEADLESS BERHASIL TERPASANG! 🎉      "
 echo "=========================================================="
