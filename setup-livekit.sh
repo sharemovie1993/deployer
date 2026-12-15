@@ -81,6 +81,9 @@ rtc:
   use_external_ip: true
 keys:
   ${LK_KEY}: ${LK_SECRET}
+room:
+  max_participants: 200
+  empty_timeout: 300
 logging:
   level: info
 EOF
