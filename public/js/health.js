@@ -19,7 +19,7 @@ function populateHealthPresetDropdown(callback) {
                 let html = '';
                 res.data.forEach(p => {
                     const pName = p.name || ('Server ' + p.vpsIp);
-                    const projLabel = p.project === 'licensing' ? '[Server Lisensi]' : '[Project Absenta]';
+                    const projLabel = p.project === 'licensing' ? '[Server Lisensi]' : (p.project === 'rfid-agent' ? '[RFID Agent]' : (p.project === 'undangan' ? '[Undangan Digital]' : (p.project === 'rekber' ? '[Rekber]' : '[Project Absenta]')));
                     html += `<option value="${p.id}">🌐 ${pName} (${p.vpsIp}) ${projLabel}</option>`;
                 });
                 select.innerHTML = html;
@@ -168,6 +168,332 @@ let clusterDetailRafPending = false;
 let clusterDetailDirtyIps = new Set();
 let clusterStripRafPending = false;
 let clusterStripState = null;
+
+// Live Telemetry History for VPS Gateway & License Server (CPU %, RAM %, Traffic Mbps)
+const GW_HISTORY_MAX = 24;
+let gwTelemetryHistory = {
+    cpu: [],
+    ram: [],
+    rxMbps: [],
+    txMbps: []
+};
+let gwNetPrev = null;
+let gwLastRate = null;
+let gwLastTelemetry = null;
+let gwPollInFlight = false;
+let smartLastData = null;
+let smartPollInFlight = false;
+let smartLastFetchTs = 0;
+
+function renderSmartDiskHealthStrip() {
+    const container = document.getElementById('cluster-smart-strip');
+    if (!container) return;
+    if (!smartLastData || !Array.isArray(smartLastData.hosts)) {
+        container.innerHTML = `
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11px; color:#94a3b8;">
+                <span>💾 <strong>SMART Disk Health (Host Fisik Proxmox)</strong> • Memeriksa kesehatan SSD...</span>
+            </div>
+        `;
+        return;
+    }
+
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const checkedTxt = smartLastData.checked_at ? new Date(smartLastData.checked_at).toLocaleTimeString('id-ID') : '-';
+
+    const cardsHtml = smartLastData.hosts.map((h) => {
+        if (!h.ok) {
+            return `
+                <div style="padding:8px 11px; border-radius:10px; background:rgba(239,68,68,0.10); border:1px solid rgba(239,68,68,0.35); font-size:11px; color:#fca5a5;">
+                    <strong>⚠️ ${esc(h.label)} (${esc(h.ip)})</strong> — ${esc(h.error || 'Tidak terjangkau')}
+                </div>
+            `;
+        }
+        const ioCount = Array.isArray(h.io_errors) ? h.io_errors.length : 0;
+        const diskHtml = (h.disks || []).map((d) => {
+            const isCrit = d.status === 'CRITICAL';
+            const isWarn = d.status === 'WARNING';
+            const borderCol = isCrit ? 'rgba(239,68,68,0.65)' : isWarn ? 'rgba(251,191,36,0.55)' : 'rgba(52,211,153,0.35)';
+            const bgCol = isCrit ? 'rgba(127,29,29,0.28)' : isWarn ? 'rgba(120,53,15,0.20)' : 'rgba(16,185,129,0.07)';
+            const badge = isCrit
+                ? '<span style="padding:2px 7px; border-radius:99px; font-size:9.5px; font-weight:800; background:rgba(239,68,68,0.25); color:#fca5a5; border:1px solid rgba(239,68,68,0.55);">🔴 KRITIS — CEK/GANTI SSD!</span>'
+                : isWarn
+                    ? '<span style="padding:2px 7px; border-radius:99px; font-size:9.5px; font-weight:800; background:rgba(245,158,11,0.22); color:#fcd34d; border:1px solid rgba(251,191,36,0.45);">⚠️ PERINGATAN</span>'
+                    : '<span style="padding:2px 7px; border-radius:99px; font-size:9.5px; font-weight:800; background:rgba(16,185,129,0.18); color:#34d399; border:1px solid rgba(52,211,153,0.35);">● SMART SEHAT</span>';
+
+            const wearTxt = d.wear_left_pct !== null && d.wear_left_pct !== undefined ? `${d.wear_left_pct}%` : 'N/A';
+            const wearCol = d.wear_left_pct !== null && d.wear_left_pct <= 20 ? '#f87171' : d.wear_left_pct !== null && d.wear_left_pct <= 50 ? '#fbbf24' : '#34d399';
+            const tempTxt = d.temperature_c !== null && d.temperature_c !== undefined ? `${d.temperature_c}°C` : '-';
+            const tempCol = d.temperature_c !== null && d.temperature_c >= 55 ? '#f87171' : d.temperature_c !== null && d.temperature_c >= 45 ? '#fbbf24' : '#38bdf8';
+            const badSec = (d.reallocated_sectors || 0) + (d.pending_sectors || 0);
+            const badCol = badSec > 0 ? '#f87171' : '#34d399';
+            const hoursTxt = d.power_on_hours !== null && d.power_on_hours !== undefined ? `${Number(d.power_on_hours).toLocaleString('id-ID')} jam` : '-';
+
+            return `
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:8px 12px; border-radius:10px; background:${bgCol}; border:1px solid ${borderCol};">
+                    <div style="display:flex; align-items:center; gap:9px; min-width:0; flex-wrap:wrap;">
+                        <span style="font-size:11px; font-weight:800; color:#fbbf24; font-family:monospace; background:rgba(255,255,255,0.06); padding:2px 7px; border-radius:6px;">${esc(h.ip)}:${esc(d.device)}</span>
+                        <span style="font-size:12px; font-weight:800; color:#f8fafc;">💾 ${esc(d.model)}</span>
+                        <span style="font-size:10px; color:#94a3b8; font-family:monospace;">(${d.capacity_gb}GB • SN: ${esc(d.serial)})</span>
+                        ${badge}
+                    </div>
+                    <div style="display:flex; align-items:center; gap:12px; font-size:11px; font-family:monospace; flex-wrap:wrap;">
+                        <span>Umur SSD: <strong style="color:${wearCol};">${wearTxt}</strong></span>
+                        <span>Suhu: <strong style="color:${tempCol};">${tempTxt}</strong></span>
+                        <span>Bad Sector: <strong style="color:${badCol};">${badSec}</strong></span>
+                        <span>Nyala: <strong style="color:#cbd5e1;">${hoursTxt}</strong></span>
+                        <span>I/O Err: <strong style="color:${ioCount > 0 ? '#f87171' : '#34d399'};">${ioCount}</strong></span>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        return diskHtml || `<div style="font-size:11px; color:#94a3b8;">Tidak ada disk SMART terdeteksi pada ${esc(h.ip)}.</div>`;
+    }).join('');
+
+    container.innerHTML = `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:7px;">
+            <div style="display:flex; align-items:center; gap:7px; font-size:11px; font-weight:800; color:#cbd5e1; letter-spacing:0.3px;">
+                <span>🛡️ KESEHATAN FISIK SSD (SMART MONITOR — ANTI SSD MATI MENDADAK)</span>
+                <span style="font-size:10px; font-weight:500; color:#64748b; font-family:monospace;">• Update ${checkedTxt}</span>
+            </div>
+            <button type="button" onclick="refreshSmartDiskHealth(true)" style="background:rgba(255,255,255,0.06); border:1px solid rgba(148,163,184,0.22); color:#cbd5e1; font-size:10px; font-weight:700; padding:3px 9px; border-radius:6px; cursor:pointer;">🔄 Cek SMART</button>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:6px;">${cardsHtml}</div>
+    `;
+}
+
+function refreshSmartDiskHealth(force = false) {
+    if (smartPollInFlight) return;
+    if (!document.getElementById('cluster-smart-strip')) return;
+    const now = Date.now();
+    if (!force && smartLastData && (now - smartLastFetchTs) < 30000) {
+        renderSmartDiskHealthStrip();
+        return;
+    }
+    smartPollInFlight = true;
+    fetch('/api/smart-health' + (force ? '?force=1' : ''))
+        .then((r) => r.json())
+        .then((res) => {
+            smartPollInFlight = false;
+            if (res && res.success) {
+                smartLastData = res;
+                smartLastFetchTs = Date.now();
+                renderSmartDiskHealthStrip();
+            }
+        })
+        .catch(() => {
+            smartPollInFlight = false;
+        });
+}
+
+function buildMiniSparklineSvg(seriesList, maxVal, height = 34) {
+    const w = 180;
+    const h = height;
+    const padY = 3;
+    const usableH = h - padY * 2;
+    const safeMax = Math.max(maxVal || 1, 1);
+
+    const gridLines = `
+        <line x1="0" y1="${padY}" x2="${w}" y2="${padY}" stroke="rgba(148,163,184,0.12)" stroke-width="0.8" stroke-dasharray="2 3" />
+        <line x1="0" y1="${(h / 2).toFixed(1)}" x2="${w}" y2="${(h / 2).toFixed(1)}" stroke="rgba(148,163,184,0.12)" stroke-width="0.8" stroke-dasharray="2 3" />
+        <line x1="0" y1="${h - padY}" x2="${w}" y2="${h - padY}" stroke="rgba(148,163,184,0.16)" stroke-width="0.8" />
+    `;
+
+    const paths = seriesList.map(s => {
+        const vals = s.values || [];
+        if (vals.length === 0) return '';
+        const pts = vals.map((v, i) => {
+            const x = vals.length === 1 ? w : (i / (GW_HISTORY_MAX - 1)) * w;
+            const xAligned = vals.length < GW_HISTORY_MAX
+                ? w - ((vals.length - 1 - i) / (GW_HISTORY_MAX - 1)) * w
+                : x;
+            const clamped = Math.min(safeMax, Math.max(0, Number(v) || 0));
+            const y = (h - padY) - (clamped / safeMax) * usableH;
+            return `${xAligned.toFixed(1)},${y.toFixed(1)}`;
+        });
+        const polyPts = pts.join(' ');
+        const firstX = pts[0].split(',')[0];
+        const lastX = pts[pts.length - 1].split(',')[0];
+        const areaPath = s.fill
+            ? `<polygon points="${firstX},${h - padY} ${polyPts} ${lastX},${h - padY}" fill="${s.fill}" />`
+            : '';
+        const lastPt = pts[pts.length - 1].split(',');
+        return `
+            ${areaPath}
+            <polyline fill="none" stroke="${s.color}" stroke-width="${s.width || 1.7}" stroke-linecap="round" stroke-linejoin="round" points="${polyPts}" />
+            <circle cx="${lastPt[0]}" cy="${lastPt[1]}" r="2.2" fill="${s.color}" />
+        `;
+    }).join('');
+
+    return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="width:100%; height:${h}px; display:block;">${gridLines}${paths}</svg>`;
+}
+
+function patchGatewayTelemetryUI() {
+    const data = gwLastTelemetry;
+    if (!data || !data.success) return;
+
+    const ipEl = document.getElementById('cluster-gw-ip');
+    if (ipEl && data.ip) ipEl.textContent = data.ip;
+
+    const cpuPct = Math.min(100, Math.max(0, (data.cpu && data.cpu.usage_pct) || 0));
+    const ramPct = Math.min(100, Math.max(0, (data.ram && data.ram.usage_pct) || 0));
+    const diskPct = Math.min(100, Math.max(0, (data.disk && data.disk.usage_pct) || 0));
+
+    const cpuCol = cpuPct > 85 ? '#f87171' : cpuPct > 65 ? '#fbbf24' : '#f59e0b';
+    const ramCol = ramPct > 85 ? '#f87171' : ramPct > 70 ? '#fbbf24' : '#60a5fa';
+    const diskCol = diskPct < 75 ? '#a78bfa' : diskPct < 90 ? '#fbbf24' : '#f87171';
+
+    patchDonutRef({
+        ring: document.querySelector('#gw-donut-cpu .donut-ring'),
+        pct: document.querySelector('#gw-donut-cpu .donut-pct')
+    }, cpuPct, cpuCol);
+    patchDonutRef({
+        ring: document.querySelector('#gw-donut-ram .donut-ring'),
+        pct: document.querySelector('#gw-donut-ram .donut-pct')
+    }, ramPct, ramCol);
+    patchDonutRef({
+        ring: document.querySelector('#gw-donut-disk .donut-ring'),
+        pct: document.querySelector('#gw-donut-disk .donut-pct')
+    }, diskPct, diskCol);
+
+    const loadEl = document.getElementById('gw-load-val');
+    if (loadEl) {
+        const m1 = (data.load_avg && data.load_avg.m1) || 0;
+        const vcpus = data.vcpus || 2;
+        const loadCol = m1 > vcpus * 1.5 ? '#f87171' : m1 > vcpus * 0.85 ? '#fbbf24' : '#34d399';
+        const estab = (data.tcp && data.tcp.estab) || 0;
+        loadEl.innerHTML = `<span style="color:${loadCol}; font-weight:800;">${m1.toFixed(2)}</span><span style="color:var(--text-muted);">/${vcpus}c</span> <span style="color:var(--text-muted);">•</span> <span style="color:#38bdf8; font-weight:800;">${estab.toLocaleString('id-ID')}</span> <span style="color:var(--text-muted);">TCP</span>`;
+    }
+
+    const svcEl = document.getElementById('gw-svc-val');
+    if (svcEl) {
+        const caddyOk = Boolean(data.caddy && data.caddy.active);
+        const licMem = (data.licensing && data.licensing.memory_mb) || 0;
+        const ovf = (data.tcp && data.tcp.listen_overflows) || 0;
+        const ramUsed = (data.ram && data.ram.used_mb) || 0;
+        const ramTot = (data.ram && data.ram.total_mb) || 0;
+        const ovfCol = ovf > 0 ? '#f87171' : '#34d399';
+        svcEl.innerHTML = `<span style="color:${caddyOk ? '#34d399' : '#f87171'}; font-weight:700;">Caddy ${caddyOk ? 'ON' : 'OFF'}</span> <span style="color:var(--text-muted);">•</span> <span style="color:#cbd5e1;">${ramUsed}/${ramTot}M</span> <span style="color:var(--text-muted);">•</span> <span style="color:${ovfCol}; font-weight:700;" title="TCP Listen Overflows (koneksi ditolak)">Drop ${ovf}</span>${licMem ? ` <span style="color:var(--text-muted);">• Lis ${licMem}M</span>` : ''}`;
+    }
+
+    const fmtMbps = (v) => v >= 10 ? v.toFixed(1) : v.toFixed(2);
+    const trafValEl = document.getElementById('gw-traffic-val');
+    if (trafValEl) {
+        if (gwLastRate) {
+            const wgTxt = gwLastRate.wgTotalMbps > 0.01
+                ? ` <span style="color:#fbbf24; font-weight:700;">(VPN ${fmtMbps(gwLastRate.wgTotalMbps)}M)</span>`
+                : '';
+            trafValEl.innerHTML = `<span style="color:#34d399; font-weight:800;">↓${fmtMbps(gwLastRate.rxMbps)}</span> <span style="color:#38bdf8; font-weight:800;">↑${fmtMbps(gwLastRate.txMbps)} Mbps</span>${wgTxt}`;
+        } else {
+            trafValEl.innerHTML = '<span style="color:#94a3b8;">Mengukur laju Mbps...</span>';
+        }
+    }
+
+    const bwBadge = document.getElementById('cable-gw-bw');
+    if (bwBadge) {
+        if (gwLastRate) {
+            bwBadge.textContent = `VPN ↓${fmtMbps(gwLastRate.wgRxMbps)} ↑${fmtMbps(gwLastRate.wgTxMbps)}M`;
+            bwBadge.style.opacity = '1';
+        } else {
+            bwBadge.textContent = '•';
+            bwBadge.style.opacity = '0.45';
+        }
+    }
+
+    const cpuRamChart = document.getElementById('gw-spark-cpuram');
+    if (cpuRamChart) {
+        cpuRamChart.innerHTML = buildMiniSparklineSvg([
+            { values: gwTelemetryHistory.ram, color: '#60a5fa', fill: 'rgba(96,165,250,0.12)', width: 1.5 },
+            { values: gwTelemetryHistory.cpu, color: cpuCol, fill: 'rgba(245,158,11,0.15)', width: 1.8 }
+        ], 100, 34);
+    }
+
+    const cpuRamLegend = document.getElementById('gw-spark-cpuram-legend');
+    if (cpuRamLegend) {
+        const sysPct = (data.cpu && data.cpu.sys_pct) || 0;
+        cpuRamLegend.innerHTML = `<span style="color:${cpuCol};">CPU ${cpuPct}%</span> <span style="color:#94a3b8;">(WG ${sysPct}%)</span> • <span style="color:#60a5fa;">RAM ${ramPct}%</span>`;
+    }
+
+    const trafChart = document.getElementById('gw-spark-traffic');
+    if (trafChart) {
+        const maxTraffic = Math.max(
+            5,
+            ...gwTelemetryHistory.rxMbps,
+            ...gwTelemetryHistory.txMbps
+        );
+        trafChart.innerHTML = buildMiniSparklineSvg([
+            { values: gwTelemetryHistory.txMbps, color: '#38bdf8', fill: 'rgba(56,189,248,0.12)', width: 1.5 },
+            { values: gwTelemetryHistory.rxMbps, color: '#34d399', fill: 'rgba(52,211,153,0.15)', width: 1.8 }
+        ], maxTraffic, 34);
+    }
+}
+
+function refreshGatewayNodeHealth() {
+    if (gwPollInFlight) return;
+    if (!document.getElementById('cluster-gw-card')) return;
+    gwPollInFlight = true;
+    fetch('/api/gateway-health')
+        .then(r => r.json())
+        .then(data => {
+            gwPollInFlight = false;
+            if (!data || !data.success) return;
+            gwLastTelemetry = data;
+
+            const cpuPct = Math.min(100, Math.max(0, (data.cpu && data.cpu.usage_pct) || 0));
+            const ramPct = Math.min(100, Math.max(0, (data.ram && data.ram.usage_pct) || 0));
+
+            let rxMbps = 0;
+            let txMbps = 0;
+            let wgRxMbps = 0;
+            let wgTxMbps = 0;
+            const eth = (data.net && data.net.eth) || { rx_bytes: 0, tx_bytes: 0 };
+            const wg = (data.net && data.net.wg) || { rx_bytes: 0, tx_bytes: 0 };
+
+            if (gwNetPrev && data.ts_ms > gwNetPrev.ts_ms) {
+                const dt = (data.ts_ms - gwNetPrev.ts_ms) / 1000;
+                if (dt >= 0.5 && dt <= 60) {
+                    if (eth.rx_bytes >= gwNetPrev.ethRx && eth.tx_bytes >= gwNetPrev.ethTx) {
+                        rxMbps = ((eth.rx_bytes - gwNetPrev.ethRx) * 8) / dt / 1e6;
+                        txMbps = ((eth.tx_bytes - gwNetPrev.ethTx) * 8) / dt / 1e6;
+                    }
+                    if (wg.rx_bytes >= gwNetPrev.wgRx && wg.tx_bytes >= gwNetPrev.wgTx) {
+                        wgRxMbps = ((wg.rx_bytes - gwNetPrev.wgRx) * 8) / dt / 1e6;
+                        wgTxMbps = ((wg.tx_bytes - gwNetPrev.wgTx) * 8) / dt / 1e6;
+                    }
+                    gwLastRate = {
+                        rxMbps,
+                        txMbps,
+                        wgRxMbps,
+                        wgTxMbps,
+                        wgTotalMbps: wgRxMbps + wgTxMbps
+                    };
+                }
+            }
+            gwNetPrev = {
+                ts_ms: data.ts_ms,
+                ethRx: eth.rx_bytes,
+                ethTx: eth.tx_bytes,
+                wgRx: wg.rx_bytes,
+                wgTx: wg.tx_bytes
+            };
+
+            const pushCap = (arr, val) => {
+                arr.push(val);
+                if (arr.length > GW_HISTORY_MAX) arr.shift();
+            };
+            pushCap(gwTelemetryHistory.cpu, cpuPct);
+            pushCap(gwTelemetryHistory.ram, ramPct);
+            if (gwLastRate) {
+                pushCap(gwTelemetryHistory.rxMbps, Number(gwLastRate.rxMbps.toFixed(2)));
+                pushCap(gwTelemetryHistory.txMbps, Number(gwLastRate.txMbps.toFixed(2)));
+            }
+
+            patchGatewayTelemetryUI();
+        })
+        .catch(() => {
+            gwPollInFlight = false;
+        });
+}
 
 function scheduleClusterStripUpdate(nodes, activeIp) {
     clusterStripState = { nodes, activeIp };
@@ -652,39 +978,71 @@ function ensureClusterDetailGrid(nodes) {
         const primaryNode = nodes.find(n => n.role === 'primary') || nodes[0];
         const secondaryNodes = nodes.filter(n => n.ip !== primaryNode.ip);
 
-        // 0. Tier-1 Top Center: VPS Gateway & License Server Node
+        // 0. Tier-1 Top Center: VPS Gateway & License Server Node (with live CPU, RAM, Disk & Traffic Graphs)
         const gwWrap = document.createElement('div');
-        gwWrap.style.cssText = 'width:100%; max-width:460px; margin:0 auto;';
+        gwWrap.style.cssText = 'width:100%; max-width:680px; margin:0 auto;';
         gwWrap.innerHTML = `
-            <div id="cluster-gw-card" class="health-card cluster-gateway-hub" style="padding:9px 14px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                    <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
-                        <span style="font-size:9px; font-weight:800; color:#fbbf24; background:rgba(245,158,11,0.18); border:1px solid rgba(251,191,36,0.35); padding:2px 8px; border-radius:99px;">🛡️ VPS GATEWAY &amp; LISENSI</span>
-                        <span style="font-size:11.5px; font-weight:800; color:#fff; font-family:monospace;">103.196.155.87</span>
+            <div id="cluster-gw-card" class="health-card cluster-gateway-hub" style="padding:11px 16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span style="font-size:9.5px; font-weight:800; color:#fbbf24; background:rgba(245,158,11,0.18); border:1px solid rgba(251,191,36,0.35); padding:2px 8px; border-radius:99px;">🛡️ VPS GATEWAY &amp; LISENSI</span>
+                        <span id="cluster-gw-ip" style="font-size:12.5px; font-weight:800; color:#fff; font-family:monospace;">103.196.155.87</span>
+                        <span id="cluster-gw-meta" style="font-size:10px; font-family:monospace; color:var(--text-muted);">Menguji jalur HTTPS/Caddy &amp; Tunnel...</span>
                     </div>
-                    <span id="cluster-gw-state" style="font-size:10px; font-weight:700; color:#94a3b8;">⏳ Memeriksa...</span>
+                    <span id="cluster-gw-state" style="font-size:10.5px; font-weight:700; color:#94a3b8;">⏳ Memeriksa...</span>
                 </div>
-                <div id="cluster-gw-meta" style="font-size:10px; font-family:monospace; color:var(--text-muted); margin-top:4px;">Menguji jalur HTTPS/Caddy &amp; Tunnel dari Primary...</div>
+                <div style="display:grid; grid-template-columns:auto 1fr; gap:14px; align-items:center;">
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        ${renderSvgDonut(0, '#f59e0b', 50, 5.5, 'CPU', '', 'gw-donut-cpu')}
+                        ${renderSvgDonut(0, '#60a5fa', 50, 5.5, 'RAM', '', 'gw-donut-ram')}
+                        ${renderSvgDonut(0, '#a78bfa', 50, 5.5, 'Disk', '', 'gw-donut-disk')}
+                    </div>
+                    <div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; font-size:10px; font-family:monospace;">
+                        <div style="background:rgba(255,255,255,0.04); padding:5px 8px; border-radius:6px; border:1px solid rgba(251,191,36,0.14);">
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-bottom:2px;">
+                                <span style="color:var(--text-muted); font-size:8px; letter-spacing:0.3px;">GRAFIK CPU &amp; MEMORI</span>
+                                <span id="gw-spark-cpuram-legend" style="font-size:8.5px; font-weight:700; color:#94a3b8;">⏳ ...</span>
+                            </div>
+                            <div id="gw-spark-cpuram" style="height:34px; width:100%;"></div>
+                        </div>
+                        <div style="background:rgba(255,255,255,0.04); padding:5px 8px; border-radius:6px; border:1px solid rgba(52,211,153,0.14);">
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-bottom:2px;">
+                                <span style="color:var(--text-muted); font-size:8px; letter-spacing:0.3px;">GRAFIK TRAFIK (Mbps)</span>
+                                <span id="gw-traffic-val" style="font-size:8.5px; font-weight:700; color:#94a3b8;">⏳ ...</span>
+                            </div>
+                            <div id="gw-spark-traffic" style="height:34px; width:100%;"></div>
+                        </div>
+                        <div style="background:rgba(255,255,255,0.035); padding:4px 8px; border-radius:6px;">
+                            <div style="color:var(--text-muted); font-size:8px;">BEBAN &amp; KONEKSI VPN/WEB</div>
+                            <div id="gw-load-val" style="color:#fff; font-weight:700;">-</div>
+                        </div>
+                        <div style="background:rgba(255,255,255,0.035); padding:4px 8px; border-radius:6px;">
+                            <div style="color:var(--text-muted); font-size:8px;">LAYANAN &amp; DROP KONEKSI</div>
+                            <div id="gw-svc-val" style="color:#fff; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</div>
+                        </div>
+                    </div>
+                </div>
             </div>
         `;
         grid.appendChild(gwWrap);
 
-        // Trunk SVG Cable from Gateway -> Primary Hub
+        // Trunk SVG Cable from Gateway -> Primary Hub with live VPN Bandwidth Badge
         const gwSvgWrap = document.createElement('div');
-        gwSvgWrap.style.cssText = 'width:100%; height:34px; overflow:visible; pointer-events:none;';
+        gwSvgWrap.style.cssText = 'position:relative; width:100%; height:36px; overflow:visible; pointer-events:none;';
         gwSvgWrap.innerHTML = `
-            <svg viewBox="0 0 1000 34" preserveAspectRatio="none" style="width:100%; height:34px; display:block;">
+            <svg viewBox="0 0 1000 36" preserveAspectRatio="none" style="width:100%; height:36px; display:block;">
                 <defs>
                     <linearGradient id="gwCableGrad" x1="0%" y1="0%" x2="0%" y2="100%">
                         <stop offset="0%" stop-color="#fbbf24" />
                         <stop offset="100%" stop-color="#34d399" />
                     </linearGradient>
                 </defs>
-                <path id="cable-gw-base" d="M 500 0 L 500 34" fill="none" stroke="rgba(251,191,36,0.28)" stroke-width="3" />
-                <path id="cable-gw-pulse" d="M 500 0 L 500 34" fill="none" stroke="url(#gwCableGrad)" stroke-width="2.4" stroke-dasharray="8 16" class="cluster-cable-pulse" />
+                <path id="cable-gw-base" d="M 500 0 L 500 36" fill="none" stroke="rgba(251,191,36,0.28)" stroke-width="3" />
+                <path id="cable-gw-pulse" d="M 500 0 L 500 36" fill="none" stroke="url(#gwCableGrad)" stroke-width="2.4" stroke-dasharray="8 16" class="cluster-cable-pulse" />
                 <circle id="cable-gw-dot-top" cx="500" cy="3" r="3.5" fill="#fbbf24" />
-                <circle id="cable-gw-dot-bot" cx="500" cy="31" r="3.5" fill="#34d399" />
+                <circle id="cable-gw-dot-bot" cx="500" cy="33" r="3.5" fill="#34d399" />
             </svg>
+            <div id="cable-gw-bw" style="position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); background:#0f172a; border:1px solid rgba(251,191,36,0.45); color:#fbbf24; font-size:9px; font-weight:800; font-family:monospace; padding:1px 7px; border-radius:99px; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.55); opacity:0.5;">•</div>
         `;
         grid.appendChild(gwSvgWrap);
 
@@ -746,11 +1104,22 @@ function ensureClusterDetailGrid(nodes) {
             });
             grid.appendChild(secGrid);
         }
+
+        // 4. Physical Host SMART Disk Health Monitor Strip (Tier-2 Early Warning)
+        const smartWrap = document.createElement('div');
+        smartWrap.id = 'cluster-smart-strip';
+        smartWrap.className = 'health-card';
+        smartWrap.style.cssText = 'margin-top:12px; padding:10px 14px; background:rgba(15,23,42,0.86); border:1px solid rgba(148,163,184,0.22);';
+        grid.appendChild(smartWrap);
     }
     nodes.forEach(node => patchClusterDetailCard(node));
+    patchGatewayTelemetryUI();
+    renderSmartDiskHealthStrip();
 }
 
 function refreshOtherClusterNodes(presetId, nodes, activeIp) {
+    refreshGatewayNodeHealth();
+    refreshSmartDiskHealth(false);
     if (!nodes || nodes.length <= 1) return;
     nodes.forEach(node => {
         if (node.ip === activeIp) return;

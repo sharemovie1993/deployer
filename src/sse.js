@@ -89,7 +89,7 @@ function handleStreamQuickUpdate(req, res, parsedUrl) {
         psArgs.push('-FrontendOnly');
     }
 
-    const projectLabel = preset.project === 'licensing' ? 'Server Lisensi' : (preset.project === 'undangan' ? 'Project Undangan Digital' : (preset.project === 'rekber' ? 'Project Rekening Bersama' : 'Project Absenta'));
+    const projectLabel = preset.project === 'licensing' ? 'Server Lisensi' : (preset.project === 'undangan' ? 'Project Undangan Digital' : (preset.project === 'rekber' ? 'Project Rekening Bersama' : (preset.project === 'rfid-agent' ? 'Absenta RFID Agent (Headless Linux)' : 'Project Absenta')));
     const buildModeLabel = buildMode === 'skip'
         ? '🚀 Skip Build (Upload dist/ eksisting via SCP)'
         : buildMode === 'local'

@@ -18,6 +18,12 @@ function getProjectPaths(projectKey) {
                 localDir: path.join(BASE_PROJECTS_DIR, 'Project-Server-Lisensi'),
                 remoteDir: '/var/www/licensing-server'
             };
+        case 'rfid-agent':
+            return {
+                name: 'Absenta RFID Agent (Headless Linux)',
+                localDir: path.join(BASE_PROJECTS_DIR, 'Project Absenta', 'absenta_rfid_agent'),
+                remoteDir: '/var/www/absenta-rfid-agent/absenta_rfid_agent'
+            };
         case 'undangan':
             return {
                 name: 'Project Undangan Digital',

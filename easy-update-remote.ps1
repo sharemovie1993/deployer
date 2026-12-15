@@ -10,9 +10,12 @@ param(
     [string]$BuildMode = "remote",          # "remote" = build di VPS | "local" = build lokal | "skip" = skip build lokal (upload dist/ eksisting)
     [string]$LocalProjectPath = "",          # Path lokal Project-Server-Lisensi (auto-detect jika kosong)
     [string]$Obfuscate = "N",               # "N" = matikan pengacakan (Trial & Error) | "Y" = aktifkan pengacakan (Proteksi HKI)
+    [switch]$FrontendOnly,
     [switch]$SkipBuild,
     [switch]$Silent
 )
+
+$FRONTEND_ONLY_FLAG = if ($FrontendOnly) { "true" } else { "false" }
 
 $ErrorActionPreference = "Stop"
 
@@ -38,7 +41,7 @@ function Show-Header {
     param([string]$Title)
     if (-not $Silent) { Clear-Host }
     Write-Host "==========================================================================" -ForegroundColor Cyan
-    Write-Host "             EASY UPDATE REMOTE - QUICK VPS CODE UPDATER                  " -ForegroundColor Yellow -Bold
+    Write-Host "             EASY UPDATE REMOTE - QUICK VPS CODE UPDATER                  " -ForegroundColor Yellow
     Write-Host "==========================================================================" -ForegroundColor Cyan
     if ($Title) {
         Write-Host " -> $Title" -ForegroundColor Green
@@ -58,7 +61,7 @@ if ($Silent) {
     if ([string]::IsNullOrWhiteSpace($NEW_KEY_SOURCE)) { $NEW_KEY_SOURCE = Join-Path $PSScriptRoot "nginxonly.pem" }
     $SUDO_PASS = $SudoPass
     # Sudo password bersifat opsional — jika kosong, perintah sudo tidak akan disertakan password
-    $projChoice = if ($Project -eq "licensing" -or $Project -eq "2") { "2" } elseif ($Project -eq "undangan" -or $Project -eq "3") { "3" } elseif ($Project -eq "rekber" -or $Project -eq "4") { "4" } else { "1" }
+    $projChoice = if ($Project -eq "licensing" -or $Project -eq "2") { "2" } elseif ($Project -eq "undangan" -or $Project -eq "3") { "3" } elseif ($Project -eq "rekber" -or $Project -eq "4") { "4" } elseif ($Project -eq "rfid-agent" -or $Project -eq "5") { "5" } else { "1" }
     $BUILD_MODE = if ($SkipBuild -or $BuildMode -eq "skip") { "skip" } elseif ($BuildMode -eq "local") { "local" } else { "remote" }
 } else {
     $NEW_IP = (Read-Host "Masukkan IP VPS Target [10.10.10.163]").Trim()
@@ -103,8 +106,9 @@ if (-not $Silent) {
     Write-Host " 2) Server Lisensi (Licensing Server VPS)"
     Write-Host " 3) Project Undangan Digital (Multi-Event & Print Studio)"
     Write-Host " 4) Project Rekening Bersama (B-Pay Gateway & Billing)"
+    Write-Host " 5) Absenta RFID Agent (Headless Linux / Mini-PC)"
     Write-Host ""
-    $projChoice = Read-Host "Pilih proyek [1-4]"
+    $projChoice = Read-Host "Pilih proyek [1-5]"
 }
 
 $TARGET_SUBDIR = ""
@@ -112,6 +116,7 @@ $IS_ABSENTA = $false
 $IS_SERVER_LISENSI = $false
 $IS_UNDANGAN = $false
 $IS_REKBER = $false
+$IS_RFID_AGENT = $false
 
 if ($projChoice -eq "2") {
     $TARGET_SUBDIR = "licensing-server"
@@ -122,6 +127,9 @@ if ($projChoice -eq "2") {
 } elseif ($projChoice -eq "4") {
     $TARGET_SUBDIR = "project-rekber"
     $IS_REKBER = $true
+} elseif ($projChoice -eq "5") {
+    $TARGET_SUBDIR = "absenta-rfid-agent"
+    $IS_RFID_AGENT = $true
 } else {
     $TARGET_SUBDIR = "project-absenta"
     $IS_ABSENTA = $true
@@ -165,10 +173,21 @@ function Run-RemoteScript {
         & scp -i "$KeyPath" -o StrictHostKeyChecking=no "$coturnLocalScript" "${TargetUser}@${TargetIP}:/tmp/setup-coturn.sh"
     }
 
-    & scp -i "$KeyPath" -o StrictHostKeyChecking=no "$tempScript" "${TargetUser}@${TargetIP}:/tmp/remote_script.sh"
+    & scp -i "$KeyPath" -o StrictHostKeyChecking=no "$tempScript" "${TargetUser}@${TargetIP}:/tmp/remote_script.sh" 2>&1 | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -ne 0) { throw "Gagal menyalin script ke VPS menggunakan SCP." }
     
-    & ssh -i "$KeyPath" -o StrictHostKeyChecking=no "${TargetUser}@${TargetIP}" "bash /tmp/remote_script.sh"
+    $oldEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & ssh -i "$KeyPath" -o StrictHostKeyChecking=no "${TargetUser}@${TargetIP}" "bash /tmp/remote_script.sh" 2>&1 | ForEach-Object {
+            $line = $_.ToString()
+            if ($line -notmatch "\[sudo\] password for") {
+                Write-Host $line
+            }
+        }
+    } finally {
+        $ErrorActionPreference = $oldEAP
+    }
     if ($LASTEXITCODE -ne 0) { throw "Eksekusi script remote gagal." }
 }
 
@@ -200,6 +219,77 @@ fi
 
 # Biarkan Caddy tetap melayani website lain (Zero-Downtime Multi-App)
 echo "Caddy tetap aktif melayani trafik selama proses build..."
+
+if [ "$FRONTEND_ONLY_FLAG" = "true" ]; then
+    echo "🎨 FRONTEND ONLY (SAFE STAGING MODE): Build terisolasi tanpa menyentuh produksi terlebih dahulu..."
+    PROD_DIR="/var/www/$TARGET_SUBDIR"
+    STAGING_DIR="/var/www/${TARGET_SUBDIR}-staging"
+
+    if [ ! -d "`$STAGING_DIR/.git" ]; then
+        GIT_URL=`$(git -C "`$PROD_DIR" remote get-url origin 2>/dev/null || echo "")
+        if [ -n "`$GIT_URL" ]; then
+            echo "📦 Menyiapkan direktori staging terisolasi di `$STAGING_DIR..."
+            echo '$SUDO_PASS' | sudo -S mkdir -p "`$STAGING_DIR"
+            echo '$SUDO_PASS' | sudo -S chown -R ${NEW_USER}:${NEW_USER} "`$STAGING_DIR"
+            git clone "`$GIT_URL" "`$STAGING_DIR"
+        fi
+    fi
+
+    if [ -d "`$STAGING_DIR/.git" ]; then
+        echo "🔍 Menarik kode terbaru di Staging (`$STAGING_DIR)..."
+        cd "`$STAGING_DIR"
+        STG_OLD_COMMIT=`$(git rev-parse HEAD 2>/dev/null || echo "")
+        git fetch origin main
+        STG_CHANGED=""
+        if [ -n "`$STG_OLD_COMMIT" ]; then
+            STG_CHANGED=`$(git diff --name-only `$STG_OLD_COMMIT origin/main 2>/dev/null || echo "")
+        fi
+        git reset --hard origin/main
+
+        cd "`$STAGING_DIR/absenta_frontend"
+        if [ ! -e "node_modules" ] && [ -d "`$PROD_DIR/absenta_frontend/node_modules" ]; then
+            echo "⚡ Menautkan node_modules dari produksi untuk kecepatan staging..."
+            ln -sfn "`$PROD_DIR/absenta_frontend/node_modules" "`$STAGING_DIR/absenta_frontend/node_modules"
+        fi
+        HAS_FE_PKG=`$(echo "`$STG_CHANGED" | grep -E '^absenta_frontend/package' || echo "")
+        if [ -n "`$HAS_FE_PKG" ] || [ ! -d "`$STAGING_DIR/absenta_frontend/node_modules" ]; then
+            echo "📦 Memperbarui npm packages frontend di Staging..."
+            npm install
+        else
+            echo "⏩ SMART INSTALL: Melewati npm install Frontend (package.json tidak berubah)."
+        fi
+
+        echo "🛠️ Mem-build Frontend di Staging terisolasi (npm run build)..."
+        npm run build
+        echo "✅ STAGING FRONTEND BUILD LULUS 100%! Menerapkan ke produksi secara atomik..."
+
+        cd "`$PROD_DIR"
+        git fetch origin main
+        git reset --hard origin/main
+        rm -rf "`$PROD_DIR/absenta_frontend/dist_new" "`$PROD_DIR/absenta_frontend/dist_old"
+        cp -a "`$STAGING_DIR/absenta_frontend/dist" "`$PROD_DIR/absenta_frontend/dist_new"
+        [ -d "`$PROD_DIR/absenta_frontend/dist" ] && mv "`$PROD_DIR/absenta_frontend/dist" "`$PROD_DIR/absenta_frontend/dist_old"
+        mv "`$PROD_DIR/absenta_frontend/dist_new" "`$PROD_DIR/absenta_frontend/dist"
+        rm -rf "`$PROD_DIR/absenta_frontend/dist_old"
+    else
+        echo "⚠️ Staging git belum tersedia, fallback build atomik di produksi..."
+        cd "`$PROD_DIR"
+        OLD_COMMIT=`$(git rev-parse HEAD 2>/dev/null)
+        git fetch origin main
+        CHANGED_FILES=`$(git diff --name-only `$OLD_COMMIT origin/main 2>/dev/null || echo "")
+        git reset --hard origin/main
+        cd absenta_frontend
+        npm run build
+        cd ..
+    fi
+
+    echo "🔄 Me-reload Frontend PM2..."
+    pm2 reload absenta-web:5175 2>/dev/null || pm2 reload absenta-frontend 2>/dev/null || pm2 reload ecosystem.config.js --only absenta-frontend 2>/dev/null || pm2 reload all
+    echo "============================================="
+    echo "   QUICK UPDATE FRONTEND ONLY SELESAI!       "
+    echo "============================================="
+    exit 0
+fi
 
 OLD_COMMIT=`$(git rev-parse HEAD 2>/dev/null)
 
@@ -253,33 +343,46 @@ if [ -n "`$OLD_COMMIT" ] && [ -n "`$CHANGED_FILES" ]; then
     fi
 fi
 
-# Ensure MinIO S3 Storage Server is installed & running (Idempotent Guard)
-if command -v minio >/dev/null 2>&1 && [ -f /usr/local/bin/minio ] && systemctl is-active --quiet minio 2>/dev/null; then
-    echo "✓ MinIO Self-Hosted S3 Storage Server sudah terpasang dan aktif (Idempotent: Skip setup)."
-else
-    if [ -f /tmp/setup-minio.sh ]; then
-        echo "Memeriksa & mengaktifkan MinIO Self-Hosted S3 Storage Server..."
-        chmod +x /tmp/setup-minio.sh
-        echo '$SUDO_PASS' | sudo -S bash /tmp/setup-minio.sh || true
-    elif [ -f /var/www/$TARGET_SUBDIR/deployer/setup-minio.sh ]; then
-        echo "Memeriksa & mengaktifkan MinIO Self-Hosted S3 Storage Server..."
-        chmod +x /var/www/$TARGET_SUBDIR/deployer/setup-minio.sh || true
-        echo '$SUDO_PASS' | sudo -S bash /var/www/$TARGET_SUBDIR/deployer/setup-minio.sh || true
-    fi
+# Deteksi Role Cluster Node dari absenta_backend/.env (primary vs secondary)
+CURRENT_CLUSTER_ROLE=`$(grep "^CLUSTER_NODE_ROLE=" absenta_backend/.env 2>/dev/null | cut -d'=' -f2- | tr -d '\"'\'' ' || echo "primary")
+if [ -z "`$CURRENT_CLUSTER_ROLE" ]; then
+    CURRENT_CLUSTER_ROLE="primary"
 fi
+echo "🧩 Cluster Node Role terdeteksi: `$CURRENT_CLUSTER_ROLE"
 
-# Ensure Coturn WebRTC STUN/TURN Relay Server is installed & running (Idempotent Guard)
-if command -v turnserver >/dev/null 2>&1 && [ -f /etc/turnserver.conf ] && systemctl is-active --quiet coturn 2>/dev/null; then
-    echo "✓ Coturn WebRTC STUN/TURN Relay Server sudah terpasang dan aktif (Idempotent: Skip setup)."
+if [ "`$CURRENT_CLUSTER_ROLE" = "secondary" ] || [ "`$CURRENT_CLUSTER_ROLE" = "api-only" ]; then
+    echo "⚡ SECONDARY API WORKER NODE: Melewati instalasi MinIO/Coturn lokal, DB Seed, dan Build Frontend!"
+    DO_BUILD_FRONTEND=false
+    DO_DB_SEED=false
 else
-    if [ -f /tmp/setup-coturn.sh ]; then
-        echo "Memeriksa & mengaktifkan Coturn WebRTC STUN/TURN Relay Server..."
-        chmod +x /tmp/setup-coturn.sh
-        echo '$SUDO_PASS' | sudo -S bash /tmp/setup-coturn.sh || true
-    elif [ -f /var/www/$TARGET_SUBDIR/deployer/setup-coturn.sh ]; then
-        echo "Memeriksa & mengaktifkan Coturn WebRTC STUN/TURN Relay Server..."
-        chmod +x /var/www/$TARGET_SUBDIR/deployer/setup-coturn.sh || true
-        echo '$SUDO_PASS' | sudo -S bash /var/www/$TARGET_SUBDIR/deployer/setup-coturn.sh || true
+    # Ensure MinIO S3 Storage Server is installed & running on Primary Node (Idempotent Guard)
+    if command -v minio >/dev/null 2>&1 && [ -f /usr/local/bin/minio ] && systemctl is-active --quiet minio 2>/dev/null; then
+        echo "✓ MinIO Self-Hosted S3 Storage Server sudah terpasang dan aktif (Idempotent: Skip setup)."
+    else
+        if [ -f /tmp/setup-minio.sh ]; then
+            echo "Memeriksa & mengaktifkan MinIO Self-Hosted S3 Storage Server..."
+            chmod +x /tmp/setup-minio.sh
+            echo '$SUDO_PASS' | sudo -S bash /tmp/setup-minio.sh || true
+        elif [ -f /var/www/$TARGET_SUBDIR/deployer/setup-minio.sh ]; then
+            echo "Memeriksa & mengaktifkan MinIO Self-Hosted S3 Storage Server..."
+            chmod +x /var/www/$TARGET_SUBDIR/deployer/setup-minio.sh || true
+            echo '$SUDO_PASS' | sudo -S bash /var/www/$TARGET_SUBDIR/deployer/setup-minio.sh || true
+        fi
+    fi
+
+    # Ensure Coturn WebRTC STUN/TURN Relay Server is installed & running on Primary Node (Idempotent Guard)
+    if command -v turnserver >/dev/null 2>&1 && [ -f /etc/turnserver.conf ] && systemctl is-active --quiet coturn 2>/dev/null; then
+        echo "✓ Coturn WebRTC STUN/TURN Relay Server sudah terpasang dan aktif (Idempotent: Skip setup)."
+    else
+        if [ -f /tmp/setup-coturn.sh ]; then
+            echo "Memeriksa & mengaktifkan Coturn WebRTC STUN/TURN Relay Server..."
+            chmod +x /tmp/setup-coturn.sh
+            echo '$SUDO_PASS' | sudo -S bash /tmp/setup-coturn.sh || true
+        elif [ -f /var/www/$TARGET_SUBDIR/deployer/setup-coturn.sh ]; then
+            echo "Memeriksa & mengaktifkan Coturn WebRTC STUN/TURN Relay Server..."
+            chmod +x /var/www/$TARGET_SUBDIR/deployer/setup-coturn.sh || true
+            echo '$SUDO_PASS' | sudo -S bash /var/www/$TARGET_SUBDIR/deployer/setup-coturn.sh || true
+        fi
     fi
 fi
 
@@ -332,9 +435,7 @@ if [ -f absenta_backend/.env ]; then
     else
         echo "S3_BUCKET=absenta-storage" >> absenta_backend/.env
     fi
-    if grep -q "^S3_ENDPOINT=" absenta_backend/.env; then
-        sed -i "s|^S3_ENDPOINT=.*|S3_ENDPOINT=http://127.0.0.1:9000|g" absenta_backend/.env
-    else
+    if ! grep -q "^S3_ENDPOINT=" absenta_backend/.env; then
         echo "S3_ENDPOINT=http://127.0.0.1:9000" >> absenta_backend/.env
     fi
     if grep -q "^S3_ACCESS_KEY=" absenta_backend/.env; then
@@ -441,12 +542,12 @@ echo "Memuat ulang layanan PM2..."
 pm2 reload ecosystem.config.js --update-env || pm2 start ecosystem.config.js --update-env || pm2 reload all
 pm2 save
 
-# 3b. Verifikasi & Kunci Enterprise Tuning Redis (CBT High-Concurrency Guard)
-echo "🔒 Mengunci Enterprise Tuning Redis (4GB, volatile-lru)..."
+# 3b. Verifikasi & Kunci Enterprise Tuning Redis (CBT High-Concurrency & BullMQ Guard)
+echo "🔒 Mengunci Enterprise Tuning Redis (4GB, noeviction)..."
 redis-cli config set maxmemory 4gb 2>/dev/null || true
-redis-cli config set maxmemory-policy volatile-lru 2>/dev/null || true
+redis-cli config set maxmemory-policy noeviction 2>/dev/null || true
 redis-cli config rewrite 2>/dev/null || true
-echo "✅ Redis Enterprise Tuning Terkunci (maxmemory: 4GB, policy: volatile-lru)."
+echo "✅ Redis Enterprise Tuning Terkunci (maxmemory: 4GB, policy: noeviction)."
 
 # Pastikan PM2 terdaftar di systemd startup (agar tetap jalan setelah reboot)
 echo "Memastikan PM2 startup systemd terdaftar..."
@@ -811,6 +912,47 @@ pm2 save || true
 
 echo "================================================="
 echo "   QUICK UPDATE REKENING BERSAMA SELESAI! 🚀    "
+echo "================================================="
+"@
+} elseif ($IS_RFID_AGENT) {
+    $updateScript = @"
+set -e
+echo "==== Memulai Update Cepat Absenta RFID Agent (Headless Linux) ===="
+
+SUDO_PASS_VAL='$SUDO_PASS'
+run_sudo() {
+    if [ -n "`$SUDO_PASS_VAL" ]; then
+        echo "`$SUDO_PASS_VAL" | sudo -S "`$@" 2>/dev/null || sudo "`$@" 2>/dev/null || true
+    else
+        sudo "`$@" 2>/dev/null || true
+    fi
+}
+
+if [ ! -d "/var/www/$TARGET_SUBDIR/.git" ]; then
+    echo "📦 Mengkloning Project-Absenta (sparse checkout absenta_rfid_agent)..."
+    run_sudo mkdir -p /var/www/$TARGET_SUBDIR
+    run_sudo chown -R ${NEW_USER}:${NEW_USER} /var/www/$TARGET_SUBDIR
+    git clone --filter=blob:none --sparse https://github.com/sharemovie1993/Project-Absenta.git /var/www/$TARGET_SUBDIR
+    cd /var/www/$TARGET_SUBDIR
+    git sparse-checkout set absenta_rfid_agent
+else
+    cd /var/www/$TARGET_SUBDIR
+    run_sudo chown -R ${NEW_USER}:${NEW_USER} /var/www/$TARGET_SUBDIR
+    echo "Menarik kode terbaru dari git..."
+    git fetch origin main --quiet
+    git reset --hard origin/main
+fi
+
+cd /var/www/$TARGET_SUBDIR/absenta_rfid_agent
+echo "📦 Memasang dependensi Node.js (headless, tanpa Electron)..."
+npm install --omit=dev
+
+echo "🔁 Memuat ulang PM2 (absenta-rfid-agent)..."
+pm2 restart absenta-rfid-agent 2>/dev/null || pm2 start ecosystem.config.js
+pm2 save || true
+
+echo "================================================="
+echo "   QUICK UPDATE ABSENTA RFID AGENT SELESAI! 🚀   "
 echo "================================================="
 "@
 } else {
@@ -1287,7 +1429,32 @@ echo "================================================"
     # =============================================================================
     try {
         Run-RemoteScript -ScriptContent $updateScript -KeyPath $SAFE_NEW_KEY -TargetUser $NEW_USER -TargetIP $NEW_IP
-        Show-Log "Quick Update berhasil dijalankan di VPS remote!" "Green"
+        Show-Log "✅ Quick Update berhasil dijalankan di Server Utama ($NEW_IP)!" "Green"
+
+        # ── AUTO-CASCADE CLUSTER ROLLING UPDATE KE SECONDARY WORKER NODES ────────
+        if ($IS_ABSENTA -and -not $FrontendOnly) {
+            $DiscoverUpstreamsCmd = "sed -n '/# === BEGIN PROJECT: absenta ===/,/# === END PROJECT: absenta ===/p' /etc/caddy/Caddyfile 2>/dev/null | grep -E 'reverse_proxy /api/\*' | head -n 1 | sed 's/.*reverse_proxy \/api\/\* //;s/{.*//' | xargs || true"
+            $RawUpstreams = (& ssh -i "$SAFE_NEW_KEY" -o BatchMode=yes -o StrictHostKeyChecking=no "${NEW_USER}@${NEW_IP}" "$DiscoverUpstreamsCmd" 2>$null)
+            if (-not [string]::IsNullOrWhiteSpace($RawUpstreams)) {
+                $SecondaryNodes = @()
+                foreach ($token in ($RawUpstreams.Trim() -split '\s+')) {
+                    $hostPart = ($token -split ':')[0].Trim()
+                    if ($hostPart -and $hostPart -ne "127.0.0.1" -and $hostPart -ne "localhost" -and $hostPart -ne $NEW_IP -and ($hostPart -match '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')) {
+                        $SecondaryNodes += $hostPart
+                    }
+                }
+                $SecondaryNodes = $SecondaryNodes | Select-Object -Unique
+
+                if ($SecondaryNodes.Count -gt 0) {
+                    Show-Header "🔄 AUTO-CASCADE ROLLING UPDATE KE SECONDARY WORKER NODES ($($SecondaryNodes -join ', '))"
+                    foreach ($SecIP in $SecondaryNodes) {
+                        Show-Log "Menggulirkan update ke Secondary Worker Node: $SecIP (API-Only Mode)..." "Cyan"
+                        Run-RemoteScript -ScriptContent $updateScript -KeyPath $SAFE_NEW_KEY -TargetUser $NEW_USER -TargetIP $SecIP
+                        Show-Log "✅ Secondary Worker Node ($SecIP) berhasil diperbarui & di-reload!" "Green"
+                    }
+                }
+            }
+        }
     } catch {
         Show-Log "Error saat menjalankan Quick Update remote: $_" "Red"
     } finally {
