@@ -44,6 +44,9 @@ param (
     [string]$Timezone = "",
 
     [Parameter(Mandatory = $false)]
+    [string[]]$TargetProvisionNodes = @(),
+
+    [Parameter(Mandatory = $false)]
     [switch]$SwitchOnly = $false,
 
     [Parameter(Mandatory = $false)]
@@ -73,6 +76,16 @@ foreach ($item in $ApiNodes) {
     }
 }
 $ApiNodes = $NormalizedApiNodes | Select-Object -Unique
+
+# Normalisasi daftar $TargetProvisionNodes jika mode selektif 2B dipilih
+$NormalizedTargetNodes = @()
+foreach ($item in $TargetProvisionNodes) {
+    foreach ($sub in ($item -split ',')) {
+        $clean = $sub.Trim()
+        if ($clean) { $NormalizedTargetNodes += $clean }
+    }
+}
+$TargetProvisionList = $NormalizedTargetNodes | Select-Object -Unique
 
 if ($ApiNodes.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace($DbNode)) {
     $ApiNodes = @($DbNode)
@@ -269,6 +282,13 @@ if (Test-Path $TuningScriptLocal) {
     $TuningScriptB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($rawTuning))
 }
 
+$LivekitScriptLocal = Join-Path $PSScriptRoot "setup-livekit.sh"
+$LivekitScriptB64 = ""
+if (Test-Path $LivekitScriptLocal) {
+    $rawLivekit = (Get-Content -Path $LivekitScriptLocal -Raw) -replace "`r`n", "`n"
+    $LivekitScriptB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($rawLivekit))
+}
+
 Show-Log "Hasil Dynamic Discovery dari Primary Node ($DbNode):" "Green"
 Show-Log " - App Directory   : $AppDir" "White"
 Show-Log " - Deploy Scenario : $DeployScenario" "White"
@@ -351,7 +371,16 @@ echo "✅ Shared State Node ($DbNode) siap melayani koneksi internal cluster dar
         throw "Gagal membaca master .env dari Primary Node (${DbNode}:${AppDir}/absenta_backend/.env)."
     }
 
-    $WorkerNodesToProvision = ($ApiNodes + @($WaNode)) | Select-Object -Unique
+    $AllWorkerNodes = ($ApiNodes + @($WaNode)) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+    if ($TargetProvisionList.Count -gt 0) {
+        $WorkerNodesToProvision = @($AllWorkerNodes | Where-Object { $TargetProvisionList -contains $_ })
+        if ($WorkerNodesToProvision.Count -eq 0) {
+            throw "TargetProvisionNodes [$($TargetProvisionList -join ', ')] tidak ditemukan di daftar cluster [$($AllWorkerNodes -join ', ')]."
+        }
+        Show-Log "🎯 Mode Provisioning Selektif (2B): Hanya memproses node [$($WorkerNodesToProvision -join ', ')] (Node lain tetap aman tanpa restart)" "Yellow"
+    } else {
+        $WorkerNodesToProvision = $AllWorkerNodes
+    }
 
     # ── FASE 2.5: SAFE STAGING BUILD GATE (ISOLATED PRE-FLIGHT CHECK) ─────────
     # Memastikan kode di origin/main benar-benar bisa di-build & lulus node --check
@@ -387,10 +416,10 @@ if find "`$STAGING_DIR" \( -path '*/node_modules' -prune \) -o \( ! -user "${Tar
     echo '$SudoPass' | sudo -S chown -R ${TargetUser}:${TargetUser} "`$STAGING_DIR"
 fi
 PROD_PREV_COMMIT=`$(git -C "$AppDir" rev-parse HEAD 2>/dev/null || echo "")
-git fetch origin main
-git reset --hard origin/main
+git fetch --force origin +refs/heads/main:refs/remotes/origin/main
+git reset --hard FETCH_HEAD
 STAGING_COMMIT=`$(git rev-parse --short HEAD)
-echo "🔍 Staging Gate menguji commit: `$STAGING_COMMIT"
+echo "🔍 Staging Gate menguji commit: `$STAGING_COMMIT (remote: `$(git config --get remote.origin.url))"
 
 # Salin .env produksi agar prisma generate & build berjalan dengan konteks nyata
 mkdir -p absenta_backend absenta_frontend
@@ -492,6 +521,42 @@ echo "✅ Sinkronisasi skema PostgreSQL produksi selesai dengan aman (tanpa data
 "@
     Invoke-RemoteBash -TargetIP $DbNode -ScriptContent $SchemaSyncScript
 
+    # ── FASE 2.6B: SAFE SINGLE-SHOT POLICY & CAPABILITY SYNC DI PRIMARY ($DbNode) ──
+    # Berjalan 1x di Primary State Node jika action_catalog / position-capabilities / organization-structure / seed_policies berubah
+    Show-Header "FASE 2.6B: SAFE POLICY & CAPABILITY SYNC ($DbNode — Single-Shot)"
+    $PolicySyncScript = @"
+set -e
+STAGING_DIR="${AppDir}-staging"
+if [ ! -d "$AppDir/absenta_backend" ] || [ ! -d "`$STAGING_DIR/.git" ]; then
+    echo "ℹ️ Direktori produksi/staging belum lengkap, melewati sinkronisasi policy."
+    exit 0
+fi
+
+PROD_COMMIT=`$(git -C "$AppDir" rev-parse HEAD 2>/dev/null || echo "")
+STAGING_COMMIT=`$(git -C "`$STAGING_DIR" rev-parse HEAD 2>/dev/null || echo "")
+
+POLICY_CHANGED=0
+if [ -n "`$PROD_COMMIT" ] && [ -n "`$STAGING_COMMIT" ] && [ "`$PROD_COMMIT" != "`$STAGING_COMMIT" ]; then
+    if git -C "`$STAGING_DIR" diff --name-only "`$PROD_COMMIT" "`$STAGING_COMMIT" 2>/dev/null | grep -qE '^absenta_backend/(docs/action_catalog\.md|src/config/position-capabilities\.ts|src/config/organization-structure\.ts|src/database/seeds/seed_policies\.ts)$'; then
+        POLICY_CHANGED=1
+    fi
+fi
+
+if [ "`$POLICY_CHANGED" -eq 0 ]; then
+    echo "⏩ Policy/capability tidak berubah — melewati sinkronisasi seed_policies."
+    exit 0
+fi
+
+STAGING_COMMIT_SHORT=`$(git -C "`$STAGING_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+echo "🛡️ Perubahan policy/capability terdeteksi (`$STAGING_COMMIT_SHORT)! Menjalankan 1x 'seed_policies.ts' langsung ke PostgreSQL :5432 di Primary ($DbNode)..."
+cp -f "$AppDir/absenta_backend/.env" "`$STAGING_DIR/absenta_backend/.env" 2>/dev/null || true
+cd "`$STAGING_DIR/absenta_backend"
+DIRECT_DB_URL=`$(grep -E "^DATABASE_URL=" "`$STAGING_DIR/absenta_backend/.env" | tail -n 1 | cut -d'=' -f2- | tr -d "\"' " | sed -E 's|:6432/|:5432/|g; s/([?&])pgbouncer=true&?/\1/g; s/[?&]$//')
+DATABASE_URL="`$DIRECT_DB_URL" NODE_OPTIONS="--max-old-space-size=4096" npx ts-node -r tsconfig-paths/register src/database/seeds/seed_policies.ts
+echo "✅ Sinkronisasi Policy Engine & Capability produksi selesai!"
+"@
+    Invoke-RemoteBash -TargetIP $DbNode -ScriptContent $PolicySyncScript
+
     # ── FASE 2.7: IDEMPOTENT PGBOUNCER CONNECTION POOLER (:6432) DI PRIMARY ($DbNode) ──
     Show-Header "FASE 2.7: PGBOUNCER CONNECTION POOLER ($DbNode:6432)"
     $PgBouncerScript = @"
@@ -586,7 +651,8 @@ fi
 
     $LocalBackendDistTar = Join-Path $env:TEMP "absenta_staging_backend_dist.tar.gz"
     Remove-Item $LocalBackendDistTar -Force -ErrorAction SilentlyContinue
-    if ($WorkerNodesToProvision.Count -gt 1) {
+    $HasSecondaryTarget = (@($WorkerNodesToProvision | Where-Object { $_ -ne $DbNode })).Count -gt 0
+    if ($WorkerNodesToProvision.Count -gt 1 -or $HasSecondaryTarget) {
         Show-Log "📦 Mengambil artifak dist tervalidasi dari Staging ($DbNode) untuk distribusi ke Secondary..." "Cyan"
         & scp -i "$KeyPath" -o BatchMode=yes -o StrictHostKeyChecking=no -o LogLevel=ERROR "${TargetUser}@${DbNode}:/tmp/absenta_staging_backend_dist.tar.gz" "$LocalBackendDistTar" 2>$null
         if ($LASTEXITCODE -ne 0) {
@@ -996,6 +1062,40 @@ echo "✅ Node $WorkerIP ($ResolvedNodeName | Role: $ClusterRole) siap dan aktif
     }
 }
 
+# ── FASE 3B: PROVISIONING LIVEKIT SFU & MULTI-NODE ENV SYNC ──────────────────
+if (-not $SwitchOnly -and -not [string]::IsNullOrWhiteSpace($LivekitScriptB64)) {
+    Show-Log "Memasang/Memverifikasi LiveKit SFU Server (100+ Peserta) di Edge Node ($LoadBalancerNode)..." "Cyan"
+    $lkSetupCmd = @"
+set -e
+echo '$LivekitScriptB64' | base64 -d > /tmp/setup-livekit-cluster.sh
+chmod +x /tmp/setup-livekit-cluster.sh
+echo '$SudoPass' | sudo -S bash /tmp/setup-livekit-cluster.sh
+rm -f /tmp/setup-livekit-cluster.sh
+"@
+    $lkInstallOut = Run-RemoteScript -TargetIP $LoadBalancerNode -ScriptContent $lkSetupCmd -Silent
+    $lkCredOut = Run-RemoteScript -TargetIP $LoadBalancerNode -ScriptContent "grep -E '^\s+absenta_' /etc/livekit.yaml 2>/dev/null | head -n 1 || true" -Silent
+    $lkLine = ($lkCredOut | Out-String).Trim()
+    if ($lkLine -match '([a-zA-Z0-9_]+)\s*:\s*([a-zA-Z0-9]+)') {
+        $lkKey = $matches[1]
+        $lkSecret = $matches[2]
+        foreach ($nodeIp in $ApiNodes) {
+            $syncLkEnv = @"
+ENV_FILE="$AppDir/absenta_backend/.env"
+if [ -f "`$ENV_FILE" ]; then
+    sed -i '/^LIVEKIT_URL=/d;/^LIVEKIT_PUBLIC_URL=/d;/^LIVEKIT_API_KEY=/d;/^LIVEKIT_API_SECRET=/d' "`$ENV_FILE"
+    echo "LIVEKIT_URL=ws://${LoadBalancerNode}:7880" >> "`$ENV_FILE"
+    echo "LIVEKIT_PUBLIC_URL=auto" >> "`$ENV_FILE"
+    echo "LIVEKIT_API_KEY=${lkKey}" >> "`$ENV_FILE"
+    echo "LIVEKIT_API_SECRET=${lkSecret}" >> "`$ENV_FILE"
+    pm2 restart absenta-api:$BackendPort --update-env 2>/dev/null || true
+fi
+"@
+            Run-RemoteScript -TargetIP $nodeIp -ScriptContent $syncLkEnv -Silent | Out-Null
+        }
+        Show-Log " ✅ LiveKit SFU aktif di $LoadBalancerNode & kredensial tersinkron ke seluruh $($ApiNodes.Count) API node." "Green"
+    }
+}
+
 # ── FASE 4: DYNAMIC CADDY LOAD BALANCER & EASYTUNNEL EDGE ROUTER ─────────────
 Show-Header "FASE 4: SMART MULTI-APP CADDY LOAD BALANCER ($LoadBalancerNode)"
 
@@ -1052,9 +1152,15 @@ cat << EOF_CADDY_CLUSTER > /tmp/caddy_absenta_block.conf
     @hashedAssets path /assets/*
     header @hashedAssets Cache-Control "public, max-age=31536000, immutable"
 
-    # Pinning manajemen WireGuard EasyTunnel & Network ke Primary Edge Node (${PrimaryEdgeHost}:${BackendPort})
+    # Pinning manajemen WireGuard EasyTunnel, Network & Dapodik Web Service ke Primary Edge Node (${PrimaryEdgeHost}:${BackendPort})
     reverse_proxy /api/system/easy-tunnel* ${PrimaryEdgeHost}:${BackendPort}
     reverse_proxy /api/system/network* ${PrimaryEdgeHost}:${BackendPort}
+    reverse_proxy /api/dapodik* ${PrimaryEdgeHost}:${BackendPort}
+
+    # LiveKit SFU WebSocket Signaling Proxy (100+ Peserta)
+    handle_path /livekit* {
+        reverse_proxy 127.0.0.1:7880
+    }
 
     # Multi-Node Horizontal Load Balancer untuk REST API
     reverse_proxy /api/* $UpstreamTargets {
@@ -1093,9 +1199,15 @@ cat << EOF_CADDY_CLUSTER > /tmp/caddy_absenta_block.conf
     @hashedAssets path /assets/*
     header @hashedAssets Cache-Control "public, max-age=31536000, immutable"
 
-    # Pinning manajemen WireGuard EasyTunnel & Network ke Primary Edge Node (${PrimaryEdgeHost}:${BackendPort})
+    # Pinning manajemen WireGuard EasyTunnel, Network & Dapodik Web Service ke Primary Edge Node (${PrimaryEdgeHost}:${BackendPort})
     reverse_proxy /api/system/easy-tunnel* ${PrimaryEdgeHost}:${BackendPort}
     reverse_proxy /api/system/network* ${PrimaryEdgeHost}:${BackendPort}
+    reverse_proxy /api/dapodik* ${PrimaryEdgeHost}:${BackendPort}
+
+    # LiveKit SFU WebSocket Signaling Proxy (100+ Peserta)
+    handle_path /livekit* {
+        reverse_proxy 127.0.0.1:7880
+    }
 
     # Multi-Node Horizontal Load Balancer untuk REST API
     reverse_proxy /api/* $UpstreamTargets {
