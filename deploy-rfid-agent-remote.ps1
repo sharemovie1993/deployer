@@ -150,8 +150,14 @@ pm2 save
 echo "8. Mengaktifkan auto-start PM2 saat boot..."
 STARTUP_CMD=`$(pm2 startup systemd -u ${TargetUser} --hp "`$HOME" 2>/dev/null | grep "sudo " | tail -n 1 || true)
 if [ -n "`$STARTUP_CMD" ]; then
-    eval "`$STARTUP_CMD" || true
+    STARTUP_NO_SUDO=`$(echo "`$STARTUP_CMD" | sed 's/^sudo //')
+    if [ -n "`$SUDO_PASS_VAL" ]; then
+        echo "`$SUDO_PASS_VAL" | sudo -S sh -c "`$STARTUP_NO_SUDO" 2>/dev/null || true
+    else
+        sudo sh -c "`$STARTUP_NO_SUDO" || true
+    fi
 fi
+pm2 save || true
 
 pm2 status absenta-rfid-agent
 
