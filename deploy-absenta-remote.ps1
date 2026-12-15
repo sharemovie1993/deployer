@@ -964,6 +964,22 @@ if [[ "$INSTALL_COTURN" =~ ^[yY]$ ]]; then
     fi
 fi
 
+echo "Memeriksa status LiveKit SFU Media Server (100+ Peserta)..."
+if ! command -v livekit-server &>/dev/null; then
+    echo "LiveKit SFU belum terpasang. Menjalankan pemasangan LiveKit SFU..."
+    if [ -f /tmp/setup-livekit.sh ]; then
+        chmod +x /tmp/setup-livekit.sh
+        echo '$SUDO_PASS' | sudo -S bash /tmp/setup-livekit.sh || true
+    fi
+elif ! systemctl is-active --quiet livekit-server 2>/dev/null; then
+    echo "LiveKit SFU terpasang namun layanannya belum aktif. Mengaktifkan livekit-server.service..."
+    echo '$SUDO_PASS' | sudo -S systemctl daemon-reload 2>/dev/null || true
+    echo '$SUDO_PASS' | sudo -S systemctl enable livekit-server 2>/dev/null || true
+    echo '$SUDO_PASS' | sudo -S systemctl restart livekit-server 2>/dev/null || true
+else
+    echo "✓ LiveKit SFU Media Server sudah terpasang dan aktif."
+fi
+
 # Konfigurasi Sysctl Forwarding & Sudo Passwordless untuk WireGuard
 echo '$SUDO_PASS' | sudo -S sysctl -w net.ipv4.ip_forward=1
 if ! grep -q "net.ipv4.ip_forward=1" /etc/sysctl.conf 2>/dev/null; then
@@ -1034,6 +1050,12 @@ $LOCAL_COTURN = Join-Path $PSScriptRoot "setup-coturn.sh"
 if (Test-Path $LOCAL_COTURN) {
     Show-Log "Menyalin script setup Coturn STUN/TURN ke VPS..." "Yellow"
     & scp -i "$SAFE_NEW_KEY" -o StrictHostKeyChecking=no "$LOCAL_COTURN" "${NEW_USER}@${NEW_IP}:/tmp/setup-coturn.sh"
+}
+
+$LOCAL_LIVEKIT = Join-Path $PSScriptRoot "setup-livekit.sh"
+if (Test-Path $LOCAL_LIVEKIT) {
+    Show-Log "Menyalin script setup LiveKit SFU ke VPS..." "Yellow"
+    & scp -i "$SAFE_NEW_KEY" -o StrictHostKeyChecking=no "$LOCAL_LIVEKIT" "${NEW_USER}@${NEW_IP}:/tmp/setup-livekit.sh"
 }
 
 Run-RemoteScript -ScriptContent $provisionScript -KeyPath $SAFE_NEW_KEY -TargetUser $NEW_USER -TargetIP $NEW_IP
