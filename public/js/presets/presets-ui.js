@@ -77,8 +77,8 @@ function selectPresetServer(presetId) {
 
     // Populate Hero Spec
     const pName = p.name || ('Server ' + p.vpsIp);
-    const projName = p.project === 'licensing' ? 'Server Lisensi (VPS)' : (p.project === 'undangan' ? 'Undangan Digital' : (p.project === 'rekber' ? 'Rekening Bersama' : 'Project Absenta'));
-    const projBadgeClass = p.project === 'licensing' ? 'badge-blue' : (p.project === 'undangan' ? 'badge-blue' : (p.project === 'rekber' ? 'badge-blue' : 'badge-purple'));
+    const projName = p.project === 'licensing' ? 'Server Lisensi (VPS)' : (p.project === 'undangan' ? 'Undangan Digital' : (p.project === 'rekber' ? 'Rekening Bersama' : (p.project === 'rfid-agent' ? 'Absenta RFID Agent' : 'Project Absenta')));
+    const projBadgeClass = p.project === 'licensing' ? 'badge-blue' : (p.project === 'undangan' ? 'badge-blue' : (p.project === 'rekber' ? 'badge-blue' : (p.project === 'rfid-agent' ? 'badge-success' : 'badge-purple')));
 
     const buildBadgeText = p.buildMode === 'skip' ? '🚀 Skip Build' : (p.buildMode === 'local' ? '🖥️ Local Build' : '☁️ Remote Build');
     const buildBadgeColor = p.buildMode === 'skip' ? '#fbbf24' : (p.buildMode === 'local' ? '#34d399' : '#60a5fa');
@@ -168,9 +168,9 @@ function renderPresetsGrid(presets) {
 
     let html = '';
     presets.forEach(p => {
-        const projName = p.project === 'licensing' ? 'Server Lisensi' : (p.project === 'undangan' ? 'Undangan Studio' : (p.project === 'rekber' ? 'Rekber Gateway' : 'Project Absenta'));
-        const projBadgeClass = p.project === 'licensing' ? 'badge-blue' : (p.project === 'undangan' ? 'badge-blue' : (p.project === 'rekber' ? 'badge-blue' : 'badge-purple'));
-        const projIcon = p.project === 'licensing' ? '🔑' : (p.project === 'undangan' ? '💌' : (p.project === 'rekber' ? '💳' : '🏫'));
+        const projName = p.project === 'licensing' ? 'Server Lisensi' : (p.project === 'undangan' ? 'Undangan Studio' : (p.project === 'rekber' ? 'Rekber Gateway' : (p.project === 'rfid-agent' ? 'RFID Agent' : 'Project Absenta')));
+        const projBadgeClass = p.project === 'licensing' ? 'badge-blue' : (p.project === 'undangan' ? 'badge-blue' : (p.project === 'rekber' ? 'badge-blue' : (p.project === 'rfid-agent' ? 'badge-success' : 'badge-purple')));
+        const projIcon = p.project === 'licensing' ? '🔑' : (p.project === 'undangan' ? '💌' : (p.project === 'rekber' ? '💳' : (p.project === 'rfid-agent' ? '📡' : '🏫')));
         
         const pName = p.name || ('Server ' + p.vpsIp);
         const pUser = p.vpsUser || 'asepsuryadi';
@@ -450,9 +450,9 @@ function loadWorkspaceGitStatus(presetId, isManualRefresh) {
         });
 }
 
-function runWorkspaceQuickUpdate() {
+function runWorkspaceQuickUpdate(frontendOnly = false) {
     if (window.currentSelectedPresetId && typeof runQuickUpdatePreset === 'function') {
-        runQuickUpdatePreset(window.currentSelectedPresetId);
+        runQuickUpdatePreset(window.currentSelectedPresetId, { frontendOnly: Boolean(frontendOnly) });
     }
 }
 

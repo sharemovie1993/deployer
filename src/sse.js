@@ -260,6 +260,31 @@ function handleStreamInstall(req, res, installParams) {
             '-DbUrl', installParams.dbUrl || 'postgresql://postgres:123123123@localhost:5432/orkestrator_licensing',
             '-InstallPostgres', installParams.postgresMode || 'Y'
         ];
+    } else if (targetOS === 'linux' && targetProject === 'rfid-agent') {
+        const rawKey = installParams.vpsKeyPath || installParams.vpsKeyChoice || 'nginxonly.pem';
+        let keyPath = rawKey;
+        try {
+            keyPath = createSafeKeyFile(rawKey);
+        } catch (e) {
+            keyPath = path.isAbsolute(rawKey) ? rawKey : path.join(ROOT_DIR, rawKey);
+        }
+
+        psArgs = [
+            '-ExecutionPolicy', 'Bypass',
+            '-File', path.join(ROOT_DIR, 'deploy-rfid-agent-remote.ps1'),
+            '-Silent',
+            '-TargetIP', installParams.vpsIp || '',
+            '-TargetUser', installParams.vpsUser || 'asepsuryadi',
+            '-KeyPath', keyPath,
+            '-SudoPass', installParams.vpsSudoPass || '',
+            '-ServerUrl', installParams.rfidServerUrl || 'https://simulasi.absenta.id',
+            '-DeviceId', installParams.rfidDeviceId || 'GATE-UHF-01',
+            '-DeviceName', installParams.rfidDeviceName || 'Gerbang Utama 1',
+            '-ReaderMode', installParams.rfidReaderMode || 'TCP_CLIENT',
+            '-TcpHost', installParams.rfidTcpHost || '192.168.1.201',
+            '-TcpPort', installParams.rfidTcpPort || '6000',
+            '-SerialPath', installParams.rfidSerialPath || '/dev/ttyUSB0'
+        ];
     } else if (targetOS === 'linux') {
         const rawKey = installParams.vpsKeyPath || installParams.vpsKeyChoice || 'nginxonly.pem';
         let keyPath = rawKey;

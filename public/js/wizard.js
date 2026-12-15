@@ -20,17 +20,78 @@ let installConfig = {
     redisUrl: 'redis://localhost:6379',
     licenseKey: '',
     schoolName: '',
-    adminEmail: ''
+    adminEmail: '',
+    rfidServerUrl: 'https://simulasi.absenta.id',
+    rfidDeviceId: 'GATE-UHF-01',
+    rfidDeviceName: 'Gerbang Utama 1',
+    rfidReaderMode: 'TCP_CLIENT',
+    rfidTcpHost: '192.168.1.201',
+    rfidTcpPort: '6000',
+    rfidSerialPath: '/dev/ttyUSB0'
 };
 
-function selectTargetProject(project) {
-    installConfig.targetProject = project === 'licensing' ? 'licensing' : 'absenta';
-    const isLic = installConfig.targetProject === 'licensing';
+const INSTALL_PROJECT_CATALOG = [
+    {
+        id: 'absenta',
+        icon: '🏫',
+        title: 'Platform Absenta',
+        badge: 'Full Stack',
+        desc: 'Backend, Frontend, PostgreSQL, Redis, dan Nginx/Caddy untuk server utama sekolah/SaaS.'
+    },
+    {
+        id: 'licensing',
+        icon: '🛡️',
+        title: 'Server Lisensi',
+        badge: 'Core Infra',
+        desc: 'Server Lisensi terisolasi (API, WireGuard, Caddy SSL, PostgreSQL, SNMP).'
+    },
+    {
+        id: 'rfid-agent',
+        icon: '📡',
+        title: 'Absenta RFID Agent',
+        badge: 'Headless / Mini-PC',
+        desc: 'Agent UHF RFID & Serial/TCP terpisah di VM/Mini-PC Linux (Node.js, PM2, SQLite Offline).'
+    }
+];
 
-    const cardAbs = document.getElementById('card-proj-absenta');
-    const cardLic = document.getElementById('card-proj-licensing');
-    if (cardAbs) cardAbs.classList.toggle('selected', !isLic);
-    if (cardLic) cardLic.classList.toggle('selected', isLic);
+function renderInstallProjectCatalog() {
+    const grid = document.getElementById('install-project-grid');
+    if (!grid) return;
+    grid.innerHTML = INSTALL_PROJECT_CATALOG.map((p) => {
+        const isSelected = installConfig.targetProject === p.id;
+        return `
+            <div class="selection-card ${isSelected ? 'selected' : ''}" id="card-proj-${p.id}" onclick="selectTargetProject('${p.id}')" style="padding: 14px 16px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px;">
+                    <div class="card-title" style="margin: 0; font-size: 14px;">${p.icon} ${p.title}</div>
+                    <span class="badge" style="font-size: 10px; padding: 2px 7px; background: rgba(99,102,241,0.16); color: #a5b4fc; border: 1px solid rgba(99,102,241,0.3);">${p.badge}</span>
+                </div>
+                <div class="card-desc" style="font-size: 12px; line-height: 1.45;">${p.desc}</div>
+            </div>
+        `;
+    }).join('');
+}
+
+function toggleRfidReaderFields() {
+    const modeEl = document.getElementById('rfid-reader-mode');
+    const mode = modeEl ? modeEl.value : 'TCP_CLIENT';
+    const hostGroup = document.getElementById('rfid-tcp-host-group');
+    const portGroup = document.getElementById('rfid-tcp-port-group');
+    const serialGroup = document.getElementById('rfid-serial-path-group');
+    if (hostGroup) hostGroup.style.display = mode === 'TCP_CLIENT' ? 'block' : 'none';
+    if (portGroup) portGroup.style.display = mode === 'SERIAL' ? 'none' : 'block';
+    if (serialGroup) serialGroup.style.display = mode === 'SERIAL' ? 'block' : 'none';
+}
+
+function selectTargetProject(project) {
+    const valid = INSTALL_PROJECT_CATALOG.some((p) => p.id === project);
+    installConfig.targetProject = valid ? project : 'absenta';
+    const isLic = installConfig.targetProject === 'licensing';
+    const isRfid = installConfig.targetProject === 'rfid-agent';
+
+    INSTALL_PROJECT_CATALOG.forEach((p) => {
+        const card = document.getElementById(`card-proj-${p.id}`);
+        if (card) card.classList.toggle('selected', installConfig.targetProject === p.id);
+    });
 
     const keySelect = document.getElementById('vps-key-select');
     if (keySelect && keySelect.value !== 'upload') {
@@ -54,15 +115,22 @@ function selectTargetProject(project) {
         }
     }
 
+    const domainSaasGroup = document.getElementById('domain-saas-group');
     const portsGroup = document.getElementById('absenta-ports-group');
     const cfGroup = document.getElementById('licensing-cf-group');
+    const rfidGroup = document.getElementById('rfid-agent-config-group');
     const redisGroup = document.getElementById('redis-section-group');
+    const step3Nav = document.getElementById('step-nav-3');
     const step4Nav = document.getElementById('step-nav-4');
 
-    if (portsGroup) portsGroup.style.display = isLic ? 'none' : 'block';
+    if (domainSaasGroup) domainSaasGroup.style.display = isRfid ? 'none' : 'block';
+    if (portsGroup) portsGroup.style.display = (isLic || isRfid) ? 'none' : 'block';
     if (cfGroup) cfGroup.style.display = isLic ? 'block' : 'none';
-    if (redisGroup) redisGroup.style.display = isLic ? 'none' : 'block';
-    if (step4Nav) step4Nav.style.opacity = isLic ? '0.45' : '1';
+    if (rfidGroup) rfidGroup.style.display = isRfid ? 'block' : 'none';
+    if (redisGroup) redisGroup.style.display = (isLic || isRfid) ? 'none' : 'block';
+    if (step3Nav) step3Nav.style.opacity = isRfid ? '0.45' : '1';
+    if (step4Nav) step4Nav.style.opacity = (isLic || isRfid) ? '0.45' : '1';
+    if (isRfid) toggleRfidReaderFields();
 }
 
 function selectTargetOS(os) {
@@ -651,6 +719,19 @@ function nextStep() {
         if (tzEl) installConfig.defaultTimezone = tzEl.value;
         const cfEl = document.getElementById('cf-token');
         if (cfEl) installConfig.cfToken = cfEl.value.trim();
+
+        if (installConfig.targetProject === 'rfid-agent') {
+            installConfig.rfidServerUrl = (document.getElementById('rfid-server-url')?.value || 'https://simulasi.absenta.id').trim();
+            installConfig.rfidDeviceId = (document.getElementById('rfid-device-id')?.value || 'GATE-UHF-01').trim();
+            installConfig.rfidDeviceName = (document.getElementById('rfid-device-name')?.value || 'Gerbang Utama 1').trim();
+            installConfig.rfidReaderMode = document.getElementById('rfid-reader-mode')?.value || 'TCP_CLIENT';
+            installConfig.rfidTcpHost = (document.getElementById('rfid-tcp-host')?.value || '192.168.1.201').trim();
+            installConfig.rfidTcpPort = (document.getElementById('rfid-tcp-port')?.value || '6000').trim();
+            installConfig.rfidSerialPath = (document.getElementById('rfid-serial-path')?.value || '/dev/ttyUSB0').trim();
+            currentStep = 5;
+            updateStepUI();
+            return;
+        }
     } else if (currentStep === 3) {
         installConfig.dbUrl = document.getElementById('db-url').value;
         const redisUrlEl = document.getElementById('redis-url');
@@ -692,6 +773,11 @@ function nextStep() {
 }
 
 function prevStep() {
+    if (currentStep === 5 && installConfig.targetProject === 'rfid-agent') {
+        currentStep = 2;
+        updateStepUI();
+        return;
+    }
     if (currentStep === 5 && installConfig.targetProject === 'licensing') {
         currentStep = 3;
         updateStepUI();
@@ -706,6 +792,23 @@ function prevStep() {
 function renderSummary() {
     const summary = document.getElementById('summary-container');
     if (!summary) return;
+
+    if (installConfig.targetProject === 'rfid-agent') {
+        const readerInfo = installConfig.rfidReaderMode === 'SERIAL'
+            ? `USB/Serial (${installConfig.rfidSerialPath})`
+            : (installConfig.rfidReaderMode === 'TCP_SERVER'
+                ? `TCP Server (Listen Port ${installConfig.rfidTcpPort})`
+                : `TCP Client (${installConfig.rfidTcpHost}:${installConfig.rfidTcpPort})`);
+        summary.innerHTML =
+            '<strong>📡 Proyek Target:</strong> Absenta RFID Agent Headless (<code>rfid-agent</code>)<br>' +
+            '<strong>📌 Target VM / Mini-PC:</strong> LINUX (' + installConfig.vpsIp + ' | User: ' + installConfig.vpsUser + ')<br>' +
+            '<strong>🔑 SSH Key:</strong> ' + (installConfig.vpsKeyPath || installConfig.vpsKeyChoice || 'nginxonly.pem') + '<br>' +
+            '<strong>🌐 URL Server Absenta Tujuan:</strong> ' + installConfig.rfidServerUrl + '<br>' +
+            '<strong>🪪 Reader Awal:</strong> ' + installConfig.rfidDeviceName + ' (<code>' + installConfig.rfidDeviceId + '</code>)<br>' +
+            '<strong>🔌 Koneksi Reader:</strong> ' + readerInfo + '<br>' +
+            '<strong>📦 Komponen Terpasang:</strong> Node.js 20 LTS, PM2 (<code>absenta-rfid-agent</code>), SQLite Offline Queue, Auto-Startup Systemd';
+        return;
+    }
 
     if (installConfig.targetProject === 'licensing') {
         summary.innerHTML =
@@ -770,6 +873,22 @@ function startInstallation() {
                 percentText.innerHTML = '100%';
                 statusText.innerHTML = 'Pemasangan Selesai Sukses! 🎉';
                 
+                if (installConfig.targetProject === 'rfid-agent') {
+                    finalAlert.className = 'alert-box success';
+                    finalAlert.style.padding = '18px';
+                    finalAlert.style.borderRadius = '12px';
+                    finalAlert.innerHTML = `
+                        <div style="font-weight: 700; font-size: 16px; color: #34d399; margin-bottom: 6px;">
+                            🎉 Absenta RFID Agent Headless Berhasil Terpasang!
+                        </div>
+                        <div style="font-size: 13px; color: #e2e8f0; line-height: 1.6;">
+                            Proses PM2 <code>absenta-rfid-agent</code> telah aktif di <strong>${installConfig.vpsIp}</strong> dan terhubung ke <code>${installConfig.rfidServerUrl}</code>.<br>
+                            Anda dapat menambahkan server ini ke <strong>Daftar Server (Presets)</strong> dengan proyek <code>rfid-agent</code> untuk memantau log real-time dan melakukan Quick Update kapan saja.
+                        </div>
+                    `;
+                    return;
+                }
+
                 const hostIp = (installConfig.vpsIp && installConfig.vpsIp !== 'localhost') ? installConfig.vpsIp : 'localhost';
                 const ipUrl = `http://${hostIp}`;
                 
@@ -830,5 +949,7 @@ function startInstallation() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    renderInstallProjectCatalog();
+    selectTargetProject(installConfig.targetProject || 'absenta');
     selectScenario(installConfig.deployScenario || 'saas-local');
 });

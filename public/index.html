@@ -88,16 +88,12 @@
                 </div>
 
                 <div class="form-group" style="margin-bottom: 18px;">
-                    <label>Pilih Proyek yang Akan Di-install</label>
-                    <div class="card-grid" style="grid-template-columns: repeat(2, 1fr); margin-top: 8px;">
-                        <div class="selection-card selected" id="card-proj-absenta" onclick="selectTargetProject('absenta')">
-                            <div class="card-title">🏫 Platform Absenta (absenta)</div>
-                            <div class="card-desc">Install aplikasi sekolah Absenta (Backend, Frontend, PostgreSQL, Redis, Nginx/Caddy).</div>
-                        </div>
-                        <div class="selection-card" id="card-proj-licensing" onclick="selectTargetProject('licensing')">
-                            <div class="card-title">🛡️ Server Lisensi (licensing)</div>
-                            <div class="card-desc">Install Server Lisensi terisolasi (API, WireGuard, Caddy SSL, PostgreSQL, SNMP).</div>
-                        </div>
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                        <label style="margin: 0;">Pilih Proyek yang Akan Di-install</label>
+                        <span style="font-size: 11px; color: var(--text-muted);">Terisolasi per node / layanan</span>
+                    </div>
+                    <div class="card-grid" id="install-project-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 10px;">
+                        <!-- Dirender dinamis dari INSTALL_PROJECT_CATALOG di wizard.js -->
                     </div>
                 </div>
 
@@ -150,18 +146,71 @@
                 <h2>Konfigurasi Domain &amp; Port Layanan</h2>
                 <p class="subtitle">Standar arsitektur terpadu untuk seluruh deployment Absenta (Lokal, Hybrid Split-DNS, maupun Cloud VPS).</p>
 
-                <div class="selection-card selected" id="card-mode-saas-local" style="margin-bottom: 20px; cursor: default;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                        <div class="card-title" style="margin: 0;">🏛️ Unified Hybrid Multi-Tenant Platform (<code>saas-local</code>)</div>
-                        <span class="badge badge-success" style="font-size: 11px;">STANDAR PATEN AKTIF</span>
+                <div id="domain-saas-group">
+                    <div class="selection-card selected" id="card-mode-saas-local" style="margin-bottom: 20px; cursor: default;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                            <div class="card-title" style="margin: 0;">🏛️ Unified Hybrid Multi-Tenant Platform (<code>saas-local</code>)</div>
+                            <span class="badge badge-success" style="font-size: 11px;">STANDAR PATEN AKTIF</span>
+                        </div>
+                        <div class="card-desc" style="margin-top: 6px;">Mendukung akses cepat LAN Lokal (Split-DNS), Multi-Tenant, maupun akses publik internet via EasyTunnel WireGuard + Wildcard SSL Sync otomatis dari Server Lisensi.</div>
                     </div>
-                    <div class="card-desc" style="margin-top: 6px;">Mendukung akses cepat LAN Lokal (Split-DNS), Multi-Tenant, maupun akses publik internet via EasyTunnel WireGuard + Wildcard SSL Sync otomatis dari Server Lisensi.</div>
+
+                    <div class="form-group">
+                        <label for="target-domain" id="label-target-domain">Domain Induk Platform SaaS (Cloud VPS)</label>
+                        <input type="text" id="target-domain" value="absenta.id" placeholder="Contoh: absenta.id (tanpa titik di depan)">
+                        <div id="domain-helper-tip" style="font-size: 12px; color: var(--text-muted); margin-top: 6px; line-height: 1.5;"></div>
+                    </div>
                 </div>
 
-                <div class="form-group">
-                    <label for="target-domain" id="label-target-domain">Domain Induk Platform SaaS (Cloud VPS)</label>
-                    <input type="text" id="target-domain" value="absenta.id" placeholder="Contoh: absenta.id (tanpa titik di depan)">
-                    <div id="domain-helper-tip" style="font-size: 12px; color: var(--text-muted); margin-top: 6px; line-height: 1.5;"></div>
+                <div id="rfid-agent-config-group" style="display: none;">
+                    <div class="selection-card selected" style="margin-bottom: 18px; cursor: default;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                            <div class="card-title" style="margin: 0;">📡 Headless RFID / UHF Agent (Node.js + PM2 + SQLite)</div>
+                            <span class="badge badge-success" style="font-size: 11px;">STANDALONE CLIENT</span>
+                        </div>
+                        <div class="card-desc" style="margin-top: 6px;">Berjalan terpisah di VM atau Mini-PC Linux tanpa menyentuh server utama. Menyimpan antrean offline di SQLite dan mengirim tap ke Server Absenta via HTTPS.</div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="rfid-server-url">URL Server Absenta Tujuan</label>
+                        <input type="text" id="rfid-server-url" value="https://simulasi.absenta.id" placeholder="https://smkn1pld.absenta.id">
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="rfid-device-id">Device ID Awal</label>
+                            <input type="text" id="rfid-device-id" value="GATE-UHF-01" placeholder="GATE-UHF-01">
+                        </div>
+                        <div class="form-group">
+                            <label for="rfid-device-name">Nama Reader</label>
+                            <input type="text" id="rfid-device-name" value="Gerbang Utama 1" placeholder="Gerbang Utama 1">
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="rfid-reader-mode">Mode Koneksi Reader</label>
+                            <select id="rfid-reader-mode" onchange="toggleRfidReaderFields()">
+                                <option value="TCP_CLIENT" selected>TCP/IP Client (Agent konek ke IP Reader)</option>
+                                <option value="TCP_SERVER">TCP/IP Server (Reader push ke Port Agent)</option>
+                                <option value="SERIAL">USB / Serial COM (/dev/ttyUSB0)</option>
+                            </select>
+                        </div>
+                        <div class="form-group" id="rfid-tcp-port-group">
+                            <label for="rfid-tcp-port">Port TCP Reader</label>
+                            <input type="text" id="rfid-tcp-port" value="6000" placeholder="6000">
+                        </div>
+                    </div>
+
+                    <div class="form-group" id="rfid-tcp-host-group">
+                        <label for="rfid-tcp-host">Alamat IP Reader UHF</label>
+                        <input type="text" id="rfid-tcp-host" value="192.168.1.201" placeholder="192.168.1.201">
+                    </div>
+
+                    <div class="form-group" id="rfid-serial-path-group" style="display: none;">
+                        <label for="rfid-serial-path">Path Device Serial Linux</label>
+                        <input type="text" id="rfid-serial-path" value="/dev/ttyUSB0" placeholder="/dev/ttyUSB0">
+                    </div>
                 </div>
 
                 <div id="absenta-ports-group">
