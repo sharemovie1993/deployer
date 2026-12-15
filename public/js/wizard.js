@@ -874,6 +874,7 @@ function startInstallation() {
                 statusText.innerHTML = 'Pemasangan Selesai Sukses! 🎉';
                 
                 if (installConfig.targetProject === 'rfid-agent') {
+                    const agentUiUrl = `http://${installConfig.vpsIp}:3090`;
                     finalAlert.className = 'alert-box success';
                     finalAlert.style.padding = '18px';
                     finalAlert.style.borderRadius = '12px';
@@ -881,9 +882,14 @@ function startInstallation() {
                         <div style="font-weight: 700; font-size: 16px; color: #34d399; margin-bottom: 6px;">
                             🎉 Absenta RFID Agent Headless Berhasil Terpasang!
                         </div>
-                        <div style="font-size: 13px; color: #e2e8f0; line-height: 1.6;">
+                        <div style="font-size: 13px; color: #e2e8f0; line-height: 1.6; margin-bottom: 14px;">
                             Proses PM2 <code>absenta-rfid-agent</code> telah aktif di <strong>${installConfig.vpsIp}</strong> dan terhubung ke <code>${installConfig.rfidServerUrl}</code>.<br>
-                            Anda dapat menambahkan server ini ke <strong>Daftar Server (Presets)</strong> dengan proyek <code>rfid-agent</code> untuk memantau log real-time dan melakukan Quick Update kapan saja.
+                            Kelola reader UHF, pantau log tap real-time, dan sinkronkan antrean SQLite langsung melalui Web Console Agent.
+                        </div>
+                        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                            <a href="${agentUiUrl}" target="_blank" class="btn btn-primary" style="text-decoration: none; padding: 9px 18px; font-size: 13.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px;">
+                                🌐 Buka Web UI Agent (${agentUiUrl})
+                            </a>
                         </div>
                     `;
                     return;
