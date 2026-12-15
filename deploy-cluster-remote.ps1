@@ -434,6 +434,10 @@ if [ ! -d "node_modules" ] && [ -d "$AppDir/absenta_backend/node_modules" ]; the
 elif [ ! -d "node_modules" ]; then
     npm install --ignore-scripts --no-audit
 fi
+if ! node -e "const p=require('./package.json');const fs=require('fs');for(const k of Object.keys(p.dependencies||{})){if(!fs.existsSync('node_modules/'+k))process.exit(1)}"; then
+    echo "📦 Paket baru terdeteksi di package.json backend, menjalankan npm install..."
+    npm install --ignore-scripts --no-audit
+fi
 
 # npm run build sudah menjalankan prisma-generate-with-retry.js secara otomatis (tidak perlu prisma generate 2x)
 npm run build
@@ -473,6 +477,10 @@ if [ "`$NEEDS_FE_BUILD" -eq 1 ]; then
         cp -al "$AppDir/absenta_frontend/node_modules" node_modules 2>/dev/null || npm install --ignore-scripts --no-audit
         rm -rf node_modules/.vite 2>/dev/null || true
     elif [ ! -d "node_modules" ]; then
+        npm install --ignore-scripts --no-audit
+    fi
+    if ! node -e "const p=require('./package.json');const fs=require('fs');for(const k of Object.keys(p.dependencies||{})){if(!fs.existsSync('node_modules/'+k))process.exit(1)}"; then
+        echo "📦 Paket baru terdeteksi di package.json frontend, menjalankan npm install..."
         npm install --ignore-scripts --no-audit
     fi
     npm run build
@@ -984,7 +992,7 @@ if [ "$ClusterRole" = "primary" ]; then
         echo "⚡ SMART BUILD: Tidak ada perubahan pada absenta_frontend/, mempertahankan dist eksisting!"
     else
         echo "Mem-build Frontend Web di Primary Node ($WorkerIP)..."
-        if [ ! -d "node_modules" ]; then
+        if [ ! -d "node_modules" ] || ! node -e "const p=require('./package.json');const fs=require('fs');for(const k of Object.keys(p.dependencies||{})){if(!fs.existsSync('node_modules/'+k))process.exit(1)}"; then
             npm install --ignore-scripts --no-audit
         fi
         NODE_OPTIONS="--max-old-space-size=4096" npm run build
