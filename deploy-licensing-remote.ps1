@@ -530,6 +530,16 @@ else
     echo "DATABASE_URL=$DB_URL" >> .env
 fi
 
+if ! grep -q "^CADDY_SSL_BASE=" .env; then
+    echo "CADDY_SSL_BASE=/var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory" >> .env
+fi
+
+if grep -q "^VPS_IP=" .env; then
+    sed -i "s|^VPS_IP=.*|VPS_IP=$NEW_IP|g" .env
+else
+    echo "VPS_IP=$NEW_IP" >> .env
+fi
+
 # Setup WireGuard VPN Server (10.0.0.1)
 echo '$SUDO_PASS' | sudo -S mkdir -p /etc/wireguard
 mkdir -p /tmp/wireguard_setup
