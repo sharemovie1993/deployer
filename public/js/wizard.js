@@ -9,6 +9,7 @@ let installConfig = {
     vpsSudoPass: '1',
     deployScenario: 'saas-local',
     targetDomain: 'absenta.id',
+    brandDomains: 'eduhosta.id',
     backendPort: '3003',
     frontendPort: '5175',
     defaultTimezone: 'Asia/Jakarta',
@@ -231,6 +232,51 @@ function syncCloudflareDnsFromWizard() {
         alertBox.className = 'alert-box error';
         alertBox.innerHTML = '❌ Gagal menghubungi API Cloudflare: ' + err.message;
     });
+}
+
+async function syncBrandDomainsDnsFromWizard() {
+    const cfToken = (document.getElementById('cf-token')?.value || '').trim();
+    const rawBrands = (document.getElementById('brand-domains')?.value || '').trim();
+    const targetIp = (document.getElementById('vps-ip')?.value || '').trim();
+    const alertBox = document.getElementById('cf-dns-alert');
+
+    const domains = rawBrands.split(',').map(d => d.trim().toLowerCase().replace(/^www\./, '')).filter(Boolean);
+    if (!cfToken) {
+        alertBox.className = 'alert-box error';
+        alertBox.innerHTML = '❌ Masukkan Cloudflare API Token terlebih dahulu.';
+        return;
+    }
+    if (!targetIp) {
+        alertBox.className = 'alert-box error';
+        alertBox.innerHTML = '❌ IP VPS Target di Step 1 belum diisi.';
+        return;
+    }
+    if (domains.length === 0) {
+        alertBox.className = 'alert-box error';
+        alertBox.innerHTML = '❌ Isi minimal satu Domain Brand Portal (misal: eduhosta.id).';
+        return;
+    }
+
+    alertBox.className = 'alert-box warning';
+    alertBox.innerHTML = '🌐 Mengarahkan DNS (@ & www) untuk ' + domains.join(', ') + '...';
+
+    const results = [];
+    for (const bd of domains) {
+        try {
+            const res = await fetch('/api/cloudflare/sync-dns', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cfToken, domain: bd, targetIp, subdomains: ['@', 'www'], proxied: false })
+            });
+            const data = await res.json();
+            results.push(data.success ? `✅ ${bd}: ${data.message}` : `❌ ${bd}: ${data.message || 'Gagal'}`);
+        } catch (err) {
+            results.push(`❌ ${bd}: ${err.message}`);
+        }
+    }
+    const allOk = results.every(r => r.startsWith('✅'));
+    alertBox.className = allOk ? 'alert-box success' : 'alert-box warning';
+    alertBox.innerHTML = results.join('<br>');
 }
 
 function setPostgresMode(mode) {
@@ -719,6 +765,8 @@ function nextStep() {
         if (tzEl) installConfig.defaultTimezone = tzEl.value;
         const cfEl = document.getElementById('cf-token');
         if (cfEl) installConfig.cfToken = cfEl.value.trim();
+        const brandEl = document.getElementById('brand-domains');
+        if (brandEl) installConfig.brandDomains = brandEl.value.trim();
 
         if (installConfig.targetProject === 'rfid-agent') {
             installConfig.rfidServerUrl = (document.getElementById('rfid-server-url')?.value || 'https://simulasi.absenta.id').trim();
@@ -816,9 +864,10 @@ function renderSummary() {
             '<strong>📌 Target Server:</strong> LINUX (' + installConfig.vpsIp + ' | User: ' + installConfig.vpsUser + ')<br>' +
             '<strong>🔑 SSH Key:</strong> ' + (installConfig.vpsKeyPath || installConfig.vpsKeyChoice || 'ls-key.pem') + '<br>' +
             '<strong>🌐 Domain Utama Server Lisensi:</strong> ' + installConfig.targetDomain + '<br>' +
+            '<strong>🏷️ Domain Brand Portal (Multi-Brand):</strong> ' + (installConfig.brandDomains || 'eduhosta.id') + '<br>' +
             '<strong>☁️ Cloudflare API Token:</strong> ' + (installConfig.cfToken ? 'Terkonfigurasi (DNS-01 Caddy SSL)' : 'Gunakan bawaan .env / standar') + '<br>' +
             '<strong>🗄️ Database PostgreSQL:</strong> ' + (installConfig.postgresMode === 'Y' ? 'Otomatis Install Lokal' : 'Database Eksisting') + ' (' + installConfig.dbUrl + ')<br>' +
-            '<strong>📦 Komponen Terpasang:</strong> Node.js 20, PM2, Caddy, WireGuard VPN, SNMPd, & Prisma Schema Sync';
+            '<strong>📦 Komponen Terpasang:</strong> Node.js 20, PM2, Caddy (Multi-Brand), WireGuard VPN, SNMPd, & Prisma Schema + EduHosta Seed';
         return;
     }
 

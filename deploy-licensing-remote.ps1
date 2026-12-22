@@ -8,6 +8,7 @@ param(
     [string]$KeyPath = "",
     [string]$SudoPass = "",
     [string]$TargetDomain = "",
+    [string]$BrandDomains = "eduhosta.id",
     [string]$CfToken = "",
     [string]$DbUrl = "",
     [string]$InstallPostgres = "Y"
@@ -186,8 +187,8 @@ if ($Silent) {
     $preDeployChoice = "1"
 } else {
     Show-Header "Konfigurasi Koneksi VPS Target"
-    $NEW_IP = (Read-Host "Masukkan IP VPS Server Lisensi [103.196.155.87]").Trim()
-    $NEW_USER = "asepsuryadi"
+    $NEW_IP = (Read-Host "Masukkan IP VPS Server Lisensi [38.47.191.153]").Trim()
+    $NEW_USER = "root"
 
     if ([string]::IsNullOrWhiteSpace($NEW_IP)) {
         Write-Host "IP VPS tidak boleh kosong!" -ForegroundColor Red
@@ -516,6 +517,14 @@ else
     echo "MAIN_DOMAIN=$TARGET_DOMAIN" >> .env
 fi
 
+if [ ! -z "$BrandDomains" ]; then
+    if grep -q "^BRAND_DOMAINS=" .env; then
+        sed -i "s|^BRAND_DOMAINS=.*|BRAND_DOMAINS=$BrandDomains|g" .env
+    else
+        echo "BRAND_DOMAINS=$BrandDomains" >> .env
+    fi
+fi
+
 if [ ! -z "$CF_TOKEN" ]; then
     if grep -q "CLOUDFLARE_API_TOKEN=" .env; then
         sed -i "s/CLOUDFLARE_API_TOKEN=.*/CLOUDFLARE_API_TOKEN=$CF_TOKEN/g" .env
@@ -674,6 +683,9 @@ if systemctl is-active --quiet softether-vpnserver; then echo -e "\e[1;32mACTIVE
 Show-Header "DEPLOY SELESAI!"
 Show-Log "Server Lisensi berhasil di-deploy ke domain: $TARGET_DOMAIN!" "Green"
 Show-Log "Gunakan dashboard admin di: https://$TARGET_DOMAIN/admin" "Green"
+if (-not [string]::IsNullOrWhiteSpace($BrandDomains)) {
+    Show-Log "Portal Client Multi-Brand aktif untuk: $BrandDomains (https://$(($BrandDomains -split ',')[0].Trim())/portal)" "Green"
+}
 Write-Host ""
 Show-Log "Log deploy disimpan di: $LOG_FILE" "Cyan"
 Write-Host ""

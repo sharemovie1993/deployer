@@ -256,6 +256,7 @@ function handleStreamInstall(req, res, installParams) {
             '-KeyPath', keyPath,
             '-SudoPass', installParams.vpsSudoPass || '',
             '-TargetDomain', installParams.targetDomain || 'api.absenta.id',
+            '-BrandDomains', installParams.brandDomains || 'eduhosta.id',
             '-CfToken', installParams.cfToken || '',
             '-DbUrl', installParams.dbUrl || 'postgresql://postgres:123123123@localhost:5432/orkestrator_licensing',
             '-InstallPostgres', installParams.postgresMode || 'Y'
