@@ -59,7 +59,7 @@ function pruneOldLocalBackups(localDir, keepCount) {
     if (limit <= 0 || !fs.existsSync(localDir)) return;
     try {
         const files = fs.readdirSync(localDir)
-            .filter((f) => /\.(dump|sql\.gz)$/.test(f))
+            .filter((f) => /\.(dump|sql\.gz|tar\.gz)$/.test(f))
             .map((f) => {
                 const full = path.join(localDir, f);
                 const st = fs.statSync(full);
@@ -164,6 +164,7 @@ async function pruneOldRemoteBackups({ rawKey, vpsUser, ip, keepRemoteCount = 2 
         'BACKUP_DIR="$HOME/backups/absenta";',
         'if [ -d "$BACKUP_DIR" ]; then',
         `  ls -1t "$BACKUP_DIR"/*.dump "$BACKUP_DIR"/*.sql 2>/dev/null | tail -n +${keepRemoteCount + 1} | xargs -r rm -f;`,
+        `  ls -1t "$BACKUP_DIR"/*_uploads_*.tar.gz 2>/dev/null | tail -n +${keepRemoteCount + 1} | xargs -r rm -f;`,
         'fi;'
     ].join(' ');
 
@@ -180,7 +181,7 @@ async function pruneOldRemoteBackups({ rawKey, vpsUser, ip, keepRemoteCount = 2 
  * Eksekusi inti backup (Redis BGSAVE + pg_dump -Fc + SCP ke lokal + auto-prune retensi lokal & remote).
  * Dipakai bersama oleh klik manual (/api/backup-now) dan Auto-Backup Scheduler.
  */
-async function performBackupForPreset(preset, { label = 'manual', copyLocal = true, keepLocalCount = 0, keepRemoteCount = 2 } = {}) {
+async function performBackupForPreset(preset, { label = 'manual', copyLocal = true, includeUploads = true, keepLocalCount = 0, keepRemoteCount = 2 } = {}) {
     const cleanLabel = sanitizeSegment(label, 'manual');
     const rawKey = preset.vpsKeyPath || preset.sshKeyChoice || 'nginxonly.pem';
     const vpsUser = preset.vpsUser || 'asepsuryadi';
@@ -189,10 +190,12 @@ async function performBackupForPreset(preset, { label = 'manual', copyLocal = tr
         'set -e;',
         'BACKUP_DIR="$HOME/backups/absenta";',
         'mkdir -p "$BACKUP_DIR";',
-        'ENV_FILE="";',
-        'for f in /var/www/project-absenta/absenta_backend/.env /var/www/licensing-server/.env; do',
-        '  if [ -f "$f" ]; then ENV_FILE="$f"; break; fi;',
-        'done;',
+        'ENV_FILE=""; APP_PREFIX="absenta"; UPLOADS_DIR="";',
+        'if [ -f "/var/www/project-absenta/absenta_backend/.env" ]; then',
+        '  ENV_FILE="/var/www/project-absenta/absenta_backend/.env"; APP_PREFIX="absenta";',
+        'elif [ -f "/var/www/licensing-server/.env" ]; then',
+        '  ENV_FILE="/var/www/licensing-server/.env"; APP_PREFIX="licensing"; UPLOADS_DIR="/var/www/licensing-server/public/uploads";',
+        'fi;',
         'if [ -z "$ENV_FILE" ]; then echo "ERR:File .env backend tidak ditemukan"; exit 1; fi;',
         'DB_URL=$(grep -E "^DATABASE_URL=" "$ENV_FILE" | head -n1 | cut -d= -f2- | tr -d "\\r" | sed -e "s/^\\"//" -e "s/\\"$//" -e "s/^\'//" -e "s/\'$//");',
         'if [ -z "$DB_URL" ]; then echo "ERR:DATABASE_URL tidak ditemukan di $ENV_FILE"; exit 1; fi;',
@@ -208,18 +211,33 @@ async function performBackupForPreset(preset, { label = 'manual', copyLocal = tr
         '  REDIS_STATUS=$(echo "$REDIS_OUT" | tr "\\n" " " | head -c 120);',
         'fi;',
         'TS=$(date +%Y%m%d_%H%M%S);',
-        `FNAME="absenta_${cleanLabel}_\${TS}.dump";`,
+        `FNAME="\${APP_PREFIX}_${cleanLabel}_\${TS}.dump";`,
         'OUT_PATH="$BACKUP_DIR/$FNAME";',
         'pg_dump "$CLEAN_DB_URL" -Fc -f "$OUT_PATH";',
         'SIZE_BYTES=$(stat -c%s "$OUT_PATH" 2>/dev/null || wc -c < "$OUT_PATH");',
         'SIZE_HUMAN=$(du -h "$OUT_PATH" | awk \'{print $1}\');',
+        'UPLOADS_FILE=""; UPLOADS_PATH=""; UPLOADS_SIZE="";',
+        includeUploads
+            ? [
+                'if [ -n "$UPLOADS_DIR" ] && [ -d "$UPLOADS_DIR" ]; then',
+                `  UPLOADS_FILE="\${APP_PREFIX}_uploads_${cleanLabel}_\${TS}.tar.gz";`,
+                '  UPLOADS_PATH="$BACKUP_DIR/$UPLOADS_FILE";',
+                '  tar -czf "$UPLOADS_PATH" -C "$(dirname "$UPLOADS_DIR")" "$(basename "$UPLOADS_DIR")";',
+                '  UPLOADS_SIZE=$(du -h "$UPLOADS_PATH" | awk \'{print $1}\');',
+                'fi;'
+              ].join(' ')
+            : '',
         'echo "===BACKUP_OK===";',
+        'echo "app:$APP_PREFIX";',
         'echo "file:$FNAME";',
         'echo "path:$OUT_PATH";',
         'echo "size_bytes:$SIZE_BYTES";',
         'echo "size_human:$SIZE_HUMAN";',
-        'echo "redis:$REDIS_STATUS";'
-    ].join(' ');
+        'echo "redis:$REDIS_STATUS";',
+        'echo "uploads_file:$UPLOADS_FILE";',
+        'echo "uploads_path:$UPLOADS_PATH";',
+        'echo "uploads_size:$UPLOADS_SIZE";'
+    ].filter(Boolean).join(' ');
 
     const startMs = Date.now();
     const result = await executeSshCommand({
@@ -243,14 +261,19 @@ async function performBackupForPreset(preset, { label = 'manual', copyLocal = tr
         return line ? line.slice(key.length + 1).trim() : '';
     };
 
+    const appType = extract('app') || 'absenta';
     const fileName = extract('file');
     const remotePath = extract('path');
     const sizeBytes = Number(extract('size_bytes') || 0);
     const sizeHuman = extract('size_human') || `${(sizeBytes / (1024 * 1024)).toFixed(2)} MB`;
     const redisStatus = extract('redis') || 'OK';
+    const uploadsFile = extract('uploads_file') || null;
+    const uploadsRemotePath = extract('uploads_path') || null;
+    const uploadsSizeHuman = extract('uploads_size') || null;
 
     let localCopyPath = null;
     let localCopyError = null;
+    let uploadsLocalCopyPath = null;
     if (copyLocal && fileName && remotePath) {
         const localDir = getLocalServerBackupDir(preset);
         const targetLocal = path.join(localDir, fileName);
@@ -263,6 +286,19 @@ async function performBackupForPreset(preset, { label = 'manual', copyLocal = tr
         });
         if (scpRes.success) {
             localCopyPath = targetLocal;
+            if (uploadsFile && uploadsRemotePath) {
+                const targetUploadsLocal = path.join(localDir, uploadsFile);
+                const scpUploads = await scpDownloadFile({
+                    rawKeyPath: rawKey,
+                    user: vpsUser,
+                    ip: preset.vpsIp,
+                    remotePath: uploadsRemotePath,
+                    localPath: targetUploadsLocal
+                });
+                if (scpUploads.success) {
+                    uploadsLocalCopyPath = targetUploadsLocal;
+                }
+            }
             if (keepLocalCount > 0) {
                 pruneOldLocalBackups(localDir, keepLocalCount);
             }
@@ -285,19 +321,24 @@ async function performBackupForPreset(preset, { label = 'manual', copyLocal = tr
         success: true,
         durationMs: Date.now() - startMs,
         data: {
+            appType,
             file: fileName,
             remotePath,
             sizeBytes,
             sizeHuman,
             redisStatus,
             localCopyPath,
-            localCopyError
+            localCopyError,
+            uploadsFile,
+            uploadsRemotePath,
+            uploadsSizeHuman,
+            uploadsLocalCopyPath
         }
     };
 }
 
 /**
- * POST/GET /api/backup-now?id=<presetId>&label=<opsional>&copyLocal=1
+ * POST/GET /api/backup-now?id=<presetId>&label=<opsional>&copyLocal=1&includeUploads=1
  */
 async function handleRunBackup(req, res, parsedUrl) {
     const preset = resolvePreset(parsedUrl, res);
@@ -305,7 +346,8 @@ async function handleRunBackup(req, res, parsedUrl) {
 
     const rawLabel = parsedUrl.searchParams.get('label') || '';
     const copyLocal = parsedUrl.searchParams.get('copyLocal') !== '0';
-    const outcome = await performBackupForPreset(preset, { label: rawLabel || 'manual', copyLocal });
+    const includeUploads = parsedUrl.searchParams.get('includeUploads') !== '0';
+    const outcome = await performBackupForPreset(preset, { label: rawLabel || 'manual', copyLocal, includeUploads });
 
     if (!outcome.success) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -332,7 +374,7 @@ async function handleListBackups(req, res, parsedUrl) {
         'BACKUP_DIR="$HOME/backups/absenta";',
         'echo "===LIST_OK===";',
         'if [ -d "$BACKUP_DIR" ]; then',
-        '  ls -1t "$BACKUP_DIR"/*.dump "$BACKUP_DIR"/*.sql.gz 2>/dev/null | head -n 25 | while read -r f; do',
+        '  ls -1t "$BACKUP_DIR"/*.dump "$BACKUP_DIR"/*.sql.gz "$BACKUP_DIR"/*.tar.gz 2>/dev/null | head -n 30 | while read -r f; do',
         '    [ -f "$f" ] || continue;',
         '    BN=$(basename "$f");',
         '    SZ=$(du -h "$f" | awk \'{print $1}\');',
@@ -383,7 +425,7 @@ async function handleDownloadBackup(req, res, parsedUrl) {
 
     const rawFile = parsedUrl.searchParams.get('file') || '';
     const safeFile = path.basename(rawFile);
-    if (!safeFile || !/^[a-zA-Z0-9._-]+\.(dump|sql\.gz)$/.test(safeFile)) {
+    if (!safeFile || !/^[a-zA-Z0-9._-]+\.(dump|sql\.gz|tar\.gz)$/.test(safeFile)) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: false, message: 'Nama file backup tidak valid.' }));
         return;

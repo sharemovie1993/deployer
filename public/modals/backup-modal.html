@@ -1,0 +1,123 @@
+<!-- MODAL: BACKUP DATABASE POSTGRESQL & REDIS (PRA-PROXMOX) -->
+<div id="backup-db-modal" onclick="if (event.target === this) closeBackupModal();" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); backdrop-filter: blur(10px); z-index: 10000; justify-content: center; align-items: center;">
+    <div style="background: #1e293b; border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 20px; width: 92%; max-width: 680px; max-height: 90vh; overflow-y: auto; padding: 26px; box-shadow: 0 25px 70px rgba(0,0,0,0.75); display: flex; flex-direction: column; gap: 14px;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; border-bottom: 1px solid rgba(148,163,184,0.15); padding-bottom: 14px;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <span style="font-size: 22px;">💾</span>
+                <div>
+                    <h3 style="margin: 0; font-size: 17px; font-weight: 800; color: #fff;">Backup Database PostgreSQL &amp; Redis</h3>
+                    <div id="backup-modal-subtitle" style="font-size: 11.5px; color: #94a3b8; margin-top: 3px;">Server target: -</div>
+                </div>
+            </div>
+            <button type="button" onclick="closeBackupModal()" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(148,163,184,0.2); color: #cbd5e1; width: 32px; height: 32px; border-radius: 10px; font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center;">✕</button>
+        </div>
+
+        <!-- Form Trigger -->
+        <div style="background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(52, 211, 153, 0.25); border-radius: 14px; padding: 15px; display: flex; flex-direction: column; gap: 11px;">
+            <div style="font-size: 12px; color: #cbd5e1; line-height: 1.55;">
+                Menjalankan <code style="color:#34d399; background:rgba(16,185,129,0.12); padding:1px 5px; border-radius:4px;">redis-cli BGSAVE</code> lalu <code style="color:#38bdf8; background:rgba(56,189,248,0.12); padding:1px 5px; border-radius:4px;">pg_dump -Fc</code> (format terkompresi &amp; 100% konsisten secara transaksi) sebelum Anda melakukan Snapshot/Backup VM di Proxmox.
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 9px;">
+                <div>
+                    <label for="backup-label-input" style="display: block; font-size: 11px; font-weight: 700; color: #94a3b8; margin-bottom: 4px;">Label Backup (Opsional)</label>
+                    <input type="text" id="backup-label-input" placeholder="misal: pasca_psas_hari2" style="width: 100%; box-sizing: border-box; padding: 9px 12px; border-radius: 8px; background: rgba(0,0,0,0.4); border: 1px solid rgba(148,163,184,0.25); color: #fff; font-size: 12.5px; font-family: monospace;">
+                </div>
+                <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #e2e8f0; cursor: pointer;">
+                    <input type="checkbox" id="backup-copy-local-chk" checked style="width: 15px; height: 15px; accent-color: #10b981;">
+                    <span>Simpan juga salinan otomatis ke PC lokal (<code style="color:#a78bfa;">D:\BarayaProject\deployer\backups\</code>)</span>
+                </label>
+                <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #cbd5e1; cursor: pointer;">
+                    <input type="checkbox" id="backup-include-uploads-chk" checked style="width: 15px; height: 15px; accent-color: #38bdf8;">
+                    <span>Sertakan arsip foto/media Server Lisensi (<code style="color:#38bdf8;">public/uploads → .tar.gz</code>)</span>
+                </label>
+            </div>
+
+            <button type="button" id="btn-run-backup-now" class="btn btn-primary" onclick="executeWorkspaceBackupNow()" style="width: 100%; justify-content: center; padding: 11px 14px; font-size: 13px; font-weight: 800; background: linear-gradient(135deg, #059669, #10b981); border: none; border-radius: 10px; color: #fff; cursor: pointer;">
+                💾 Jalankan Backup PostgreSQL + Redis Sekarang
+            </button>
+
+            <div id="backup-status-box" style="display: none; padding: 10px 12px; border-radius: 8px; font-size: 12px; line-height: 1.55;"></div>
+        </div>
+
+        <!-- Auto-Backup Scheduler ke PC Lokal -->
+        <div style="background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: 14px; padding: 14px 15px; display: flex; flex-direction: column; gap: 10px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <span style="font-size: 16px;">⏰</span>
+                    <div>
+                        <div style="font-size: 13px; font-weight: 800; color: #e0e7ff;">Auto-Backup Otomatis ke PC Lokal</div>
+                        <div style="font-size: 10.5px; color: #94a3b8;">Berjalan otomatis di latar belakang selama aplikasi Deployer terbuka</div>
+                    </div>
+                </div>
+                <label style="display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font-size: 12px; font-weight: 700; color: #c7d2fe; background: rgba(99,102,241,0.14); border: 1px solid rgba(99,102,241,0.35); padding: 5px 10px; border-radius: 99px;">
+                    <input type="checkbox" id="auto-backup-enabled-chk" onchange="toggleAutoBackupModeFields()" style="width: 15px; height: 15px; accent-color: #6366f1;">
+                    <span>Aktifkan</span>
+                </label>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;">
+                <div>
+                    <label for="auto-backup-mode" style="display: block; font-size: 10.5px; font-weight: 700; color: #94a3b8; margin-bottom: 4px;">Pola Jadwal</label>
+                    <select id="auto-backup-mode" onchange="toggleAutoBackupModeFields()" style="width: 100%; padding: 7px 9px; border-radius: 8px; background: rgba(0,0,0,0.45); border: 1px solid rgba(148,163,184,0.25); color: #fff; font-size: 12px;">
+                        <option value="interval">Berkala (Per Jam)</option>
+                        <option value="daily">Harian (Jam Tetap)</option>
+                    </select>
+                </div>
+
+                <div id="auto-backup-interval-wrap">
+                    <label for="auto-backup-interval" style="display: block; font-size: 10.5px; font-weight: 700; color: #94a3b8; margin-bottom: 4px;">Interval</label>
+                    <select id="auto-backup-interval" style="width: 100%; padding: 7px 9px; border-radius: 8px; background: rgba(0,0,0,0.45); border: 1px solid rgba(148,163,184,0.25); color: #fff; font-size: 12px;">
+                        <option value="60">Setiap 1 Jam</option>
+                        <option value="120" selected>Setiap 2 Jam</option>
+                        <option value="180">Setiap 3 Jam</option>
+                        <option value="240">Setiap 4 Jam</option>
+                        <option value="360">Setiap 6 Jam</option>
+                        <option value="720">Setiap 12 Jam</option>
+                    </select>
+                </div>
+
+                <div id="auto-backup-daily-wrap" style="display: none;">
+                    <label for="auto-backup-daily-time" style="display: block; font-size: 10.5px; font-weight: 700; color: #94a3b8; margin-bottom: 4px;">Jam Eksekusi (WIB)</label>
+                    <input type="time" id="auto-backup-daily-time" value="15:30" style="width: 100%; box-sizing: border-box; padding: 6px 9px; border-radius: 8px; background: rgba(0,0,0,0.45); border: 1px solid rgba(148,163,184,0.25); color: #fff; font-size: 12px;">
+                </div>
+
+                <div>
+                    <label for="auto-backup-keep" style="display: block; font-size: 10.5px; font-weight: 700; color: #94a3b8; margin-bottom: 4px;">Simpan Lokal Maks.</label>
+                    <select id="auto-backup-keep" style="width: 100%; padding: 7px 9px; border-radius: 8px; background: rgba(0,0,0,0.45); border: 1px solid rgba(148,163,184,0.25); color: #fff; font-size: 12px;">
+                        <option value="7">7 File Terakhir</option>
+                        <option value="14" selected>14 File Terakhir</option>
+                        <option value="30">30 File Terakhir</option>
+                        <option value="0">Tanpa Batas</option>
+                    </select>
+                </div>
+            </div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+                <div id="auto-backup-status-line" style="font-size: 11px; color: #94a3b8; flex: 1; min-width: 200px;">
+                    ⏳ Memuat status jadwal...
+                </div>
+                <button type="button" id="btn-save-auto-backup" onclick="saveWorkspaceAutoBackupSchedule()" style="padding: 7px 14px; border-radius: 8px; background: linear-gradient(135deg, #4f46e5, #6366f1); border: none; color: #fff; font-size: 12px; font-weight: 700; cursor: pointer;">
+                    💾 Simpan Jadwal
+                </button>
+            </div>
+        </div>
+
+        <!-- Checklist Proxmox -->
+        <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 10px; padding: 10px 12px; font-size: 11.5px; color: #bae6fd; line-height: 1.55;">
+            <strong>💡 Checklist Lanjut di Proxmox (Setelah Backup di atas Selesai):</strong><br>
+            Mode: <strong>Stop / Suspend</strong> (paling bersih) atau <strong>Snapshot</strong> • Compression: <strong>ZSTD</strong> • Centang <strong>Protected ✅</strong> • Isi Notes misal <code>Pasca PSAS Hari 2</code>.
+        </div>
+
+        <!-- Riwayat Backup di VPS -->
+        <div>
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+                <span style="font-size: 12px; font-weight: 700; color: #e2e8f0;">📂 Riwayat File Backup di Server (<code>~/backups/absenta</code>)</span>
+                <button type="button" class="btn-action-inline" onclick="refreshWorkspaceBackupList()" style="font-size: 11px; padding: 4px 10px; cursor: pointer;">🔄 Segarkan</button>
+            </div>
+            <div id="backup-list-container" style="background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148,163,184,0.2); border-radius: 10px; padding: 10px; font-size: 12px; color: #94a3b8;">
+                Memuat daftar backup...
+            </div>
+        </div>
+    </div>
+</div>
