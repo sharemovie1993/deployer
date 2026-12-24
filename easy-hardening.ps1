@@ -1,4 +1,4 @@
-param (
+﻿param (
     [string]$TargetIP,
     [string]$TargetUser,
     [string]$KeyPath,
@@ -144,8 +144,20 @@ sudo sed -i 's/^#*PermitRootLogin.*/PermitRootLogin prohibit-password/' /etc/ssh
 # Nonaktifkan otentikasi password sama sekali
 sudo sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
 
-# Pastikan pengaturan berlaku (restart SSH)
-sudo systemctl restart ssh || sudo systemctl restart sshd
+# Netralkan override Ubuntu cloud-init (mis. /etc/ssh/sshd_config.d/50-cloud-init.conf)
+if [ -d /etc/ssh/sshd_config.d ]; then
+    sudo sed -i 's/^[[:space:]]*PasswordAuthentication[[:space:]]\+yes/PasswordAuthentication no/I' /etc/ssh/sshd_config.d/*.conf 2>/dev/null || true
+    cat << 'SSHEOF' | sudo tee /etc/ssh/sshd_config.d/00-baraya-hardening.conf > /dev/null
+PasswordAuthentication no
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+SSHEOF
+    sudo chmod 600 /etc/ssh/sshd_config.d/00-baraya-hardening.conf
+fi
+
+# Validasi sintaks sebelum reload/restart SSH agar tidak mengunci akses
+sudo sshd -t
+sudo systemctl reload ssh || sudo systemctl reload sshd || sudo systemctl restart ssh || sudo systemctl restart sshd
 echo "SSH Hardened."
 
 # 5. Absenta Tunnel & Service Watchdog (Auto-Recovery)
