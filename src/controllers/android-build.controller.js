@@ -50,6 +50,10 @@ function readGradleMetadata() {
     return { applicationId, versionName, versionCode };
 }
 
+function getVersionedFileName(meta, format) {
+    return `Absenta-v${meta.versionName}-b${meta.versionCode}-release.${format}`;
+}
+
 function getArtifactInfo(filePath) {
     try {
         if (fs.existsSync(filePath)) {
@@ -283,6 +287,14 @@ function handleAndroidBuildStream(req, res, parsedUrl) {
                 return res.end();
             }
 
+            // Buat salinan berversi di folder output agar nama file di Explorer ikut sinkron
+            const versionedName = getVersionedFileName(meta, format);
+            const versionedPath = path.join(path.dirname(targetPath), versionedName);
+            try {
+                fs.copyFileSync(targetPath, versionedPath);
+                emit({ type: 'log', stream: 'success', text: `🏷️ File berversi dibuat: ${versionedPath}` });
+            } catch (_) {}
+
             // Copy APK to deployer root for OTA convenience (matching build-apk.bat)
             if (format === 'apk') {
                 try {
@@ -348,7 +360,7 @@ function handleAndroidBuildDownload(req, res, parsedUrl) {
 
     const meta = readGradleMetadata();
     const stat = fs.statSync(filePath);
-    const downloadName = `Absenta-v${meta.versionName}-b${meta.versionCode}-release.${format}`;
+    const downloadName = getVersionedFileName(meta, format);
     const contentType = format === 'apk'
         ? 'application/vnd.android.package-archive'
         : 'application/octet-stream';
@@ -375,10 +387,15 @@ async function handleAndroidBuildOpenFolder(req, res) {
     const format = (body.format || 'apk').toLowerCase() === 'aab' ? 'aab' : 'apk';
     const filePath = path.join(ANDROID_DIR, format === 'aab' ? AAB_REL_PATH : APK_REL_PATH);
     const dirPath = path.dirname(filePath);
+    const meta = readGradleMetadata();
+    const versionedPath = path.join(dirPath, getVersionedFileName(meta, format));
 
     let openedPath = filePath;
     try {
-        if (fs.existsSync(filePath)) {
+        if (fs.existsSync(versionedPath)) {
+            spawn('explorer.exe', [`/select,${versionedPath}`], { detached: true, stdio: 'ignore' }).unref();
+            openedPath = versionedPath;
+        } else if (fs.existsSync(filePath)) {
             spawn('explorer.exe', [`/select,${filePath}`], { detached: true, stdio: 'ignore' }).unref();
             openedPath = filePath;
         } else if (fs.existsSync(dirPath)) {
