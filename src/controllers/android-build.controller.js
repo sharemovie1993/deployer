@@ -383,9 +383,129 @@ function handleAndroidBuildCancel(req, res) {
         killProcessTree(activeBuildProc);
         activeBuildProc = null;
         activeBuildFormat = null;
-        return sendJson(res, 200, { success: true, message: 'Proses build Android dihentikan.' });
+        return sendJson(res, 200, { success: true, message: 'Proses build/upload Android dihentikan.' });
     }
-    return sendJson(res, 200, { success: true, message: 'Tidak ada proses build yang berjalan.' });
+    return sendJson(res, 200, { success: true, message: 'Tidak ada proses build/upload yang berjalan.' });
+}
+
+function handleAndroidUploadOtaApk(req, res) {
+    res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        'Connection': 'keep-alive'
+    });
+
+    const emit = (payload) => {
+        if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        }
+    };
+
+    if (activeBuildProc) {
+        emit({ type: 'log', stream: 'stderr', text: `❌ Masih ada proses (${activeBuildFormat?.toUpperCase()}) yang sedang berjalan.` });
+        emit({ type: 'done', success: false, message: 'Proses lain masih berjalan.' });
+        return res.end();
+    }
+
+    const gradleApkPath = path.join(ANDROID_DIR, APK_REL_PATH);
+    const otaMasterPath = path.join(ROOT_DIR, 'Absenta-Master-OTA.apk');
+    const uploadScriptPath = path.join(ROOT_DIR, 'upload-apk-ota.ps1');
+
+    if (!fs.existsSync(uploadScriptPath)) {
+        emit({ type: 'log', stream: 'stderr', text: `❌ Skrip upload OTA tidak ditemukan: ${uploadScriptPath}` });
+        emit({ type: 'done', success: false, message: 'Skrip upload-apk-ota.ps1 tidak ditemukan.' });
+        return res.end();
+    }
+
+    let sourceApk = null;
+    if (fs.existsSync(gradleApkPath)) {
+        sourceApk = gradleApkPath;
+        try {
+            fs.copyFileSync(gradleApkPath, otaMasterPath);
+        } catch (_) {}
+    } else if (fs.existsSync(otaMasterPath)) {
+        sourceApk = otaMasterPath;
+    }
+
+    if (!sourceApk) {
+        emit({ type: 'log', stream: 'stderr', text: '❌ File APK belum tersedia. Silakan jalankan Build APK terlebih dahulu.' });
+        emit({ type: 'done', success: false, message: 'File APK belum tersedia.' });
+        return res.end();
+    }
+
+    const meta = readGradleMetadata();
+    const artifact = getArtifactInfo(sourceApk);
+
+    activeBuildFormat = 'ota-upload';
+    emit({ type: 'progress', pct: 10, stage: 'Menyiapkan unggah APK ke Server OTA (ota.absenta.id)...' });
+    emit({ type: 'log', stream: 'info', text: '══════════════════════════════════════════════════════════' });
+    emit({ type: 'log', stream: 'info', text: `☁️ UPLOAD MASTER APK KE SERVER OTA (ota.absenta.id)` });
+    emit({ type: 'log', stream: 'info', text: `📦 File: ${artifact.path} (${artifact.sizeMB} MB) | Versi: v${meta.versionName}` });
+    emit({ type: 'log', stream: 'info', text: '══════════════════════════════════════════════════════════' });
+
+    const psArgs = [
+        '-NoProfile',
+        '-ExecutionPolicy', 'Bypass',
+        '-File', uploadScriptPath,
+        '-Silent',
+        '-ApkSource', sourceApk,
+        '-AppVersion', meta.versionName
+    ];
+
+    const proc = spawn('powershell.exe', psArgs, {
+        cwd: ROOT_DIR,
+        windowsHide: true
+    });
+    activeBuildProc = proc;
+
+    const handleChunk = (streamName) => (buf) => {
+        const lines = buf.toString('utf8').split(/\r?\n/);
+        for (const rawLine of lines) {
+            const line = rawLine.trimEnd();
+            if (!line) continue;
+            emit({ type: 'log', stream: streamName, text: line });
+
+            if (line.includes('Mengunggah Master APK')) {
+                emit({ type: 'progress', pct: 40, stage: 'Mengunggah file APK via SCP ke VPS OTA...' });
+            } else if (line.includes('Mengunggah Landing Page')) {
+                emit({ type: 'progress', pct: 70, stage: 'Memperbarui halaman download ota.absenta.id...' });
+            } else if (line.includes('Menempatkan file ke direktori web server')) {
+                emit({ type: 'progress', pct: 88, stage: 'Finalisasi izin & manifest di VPS OTA...' });
+            }
+        }
+    };
+
+    proc.stdout.on('data', handleChunk('stdout'));
+    proc.stderr.on('data', handleChunk('stderr'));
+
+    proc.on('error', (err) => {
+        activeBuildProc = null;
+        activeBuildFormat = null;
+        emit({ type: 'log', stream: 'stderr', text: `❌ Gagal menjalankan PowerShell uploader: ${err.message}` });
+        emit({ type: 'done', success: false, message: err.message });
+        res.end();
+    });
+
+    proc.on('close', (code) => {
+        activeBuildProc = null;
+        activeBuildFormat = null;
+        if (code === 0) {
+            emit({ type: 'progress', pct: 100, stage: 'APK berhasil dipublikasikan ke ota.absenta.id!' });
+            emit({ type: 'log', stream: 'success', text: '✅ SELESAI! APK terbaru sudah live di https://ota.absenta.id/absenta.apk' });
+            emit({
+                type: 'done',
+                success: true,
+                action: 'ota-upload',
+                versionName: meta.versionName,
+                otaUrl: 'https://ota.absenta.id/',
+                apkUrl: 'https://ota.absenta.id/absenta.apk'
+            });
+        } else {
+            emit({ type: 'log', stream: 'stderr', text: `❌ Upload ke Server OTA gagal (exit code ${code}).` });
+            emit({ type: 'done', success: false, message: `Upload OTA gagal (exit code ${code}).` });
+        }
+        res.end();
+    });
 }
 
 module.exports = {
@@ -393,5 +513,6 @@ module.exports = {
     handleAndroidBuildStream,
     handleAndroidBuildDownload,
     handleAndroidBuildOpenFolder,
-    handleAndroidBuildCancel
+    handleAndroidBuildCancel,
+    handleAndroidUploadOtaApk
 };

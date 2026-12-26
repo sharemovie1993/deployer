@@ -11,7 +11,7 @@ const { handleBenchmarkIops } = require('./controllers/benchmark.controller');
 const { handleGetGitStatus } = require('./controllers/git.controller');
 const { handleStreamCbtStressTest, handleStopCbtStressTest } = require('./controllers/stress.controller');
 const { handleRunBackup, handleListBackups, handleDownloadBackup, handleGetBackupSchedule, handleSaveBackupSchedule } = require('./controllers/backup.controller');
-const { handleAndroidBuildStatus, handleAndroidBuildStream, handleAndroidBuildDownload, handleAndroidBuildOpenFolder, handleAndroidBuildCancel } = require('./controllers/android-build.controller');
+const { handleAndroidBuildStatus, handleAndroidBuildStream, handleAndroidBuildDownload, handleAndroidBuildOpenFolder, handleAndroidBuildCancel, handleAndroidUploadOtaApk } = require('./controllers/android-build.controller');
 
 const {
     handleStreamQuickUpdate,
@@ -162,6 +162,7 @@ function handleRequest(req, res) {
     if (pathname === '/api/android-build/download' && req.method === 'GET') return handleAndroidBuildDownload(req, res, parsedUrl);
     if (pathname === '/api/android-build/open-folder' && req.method === 'POST') return handleAndroidBuildOpenFolder(req, res);
     if (pathname === '/api/android-build/cancel' && req.method === 'POST') return handleAndroidBuildCancel(req, res);
+    if (pathname === '/api/android-build/upload-ota-apk' && req.method === 'GET') return handleAndroidUploadOtaApk(req, res);
 
     // 7. SSE Real-Time Stream Handlers
     if (pathname === '/api/stream-quick-update' && req.method === 'GET') return handleStreamQuickUpdate(req, res, parsedUrl);

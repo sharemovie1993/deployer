@@ -22,6 +22,8 @@ function selectAndroidBuildFormat(fmt) {
     const radioApk = document.getElementById('ab-radio-apk');
     const radioAab = document.getElementById('ab-radio-aab');
     const startBtn = document.getElementById('ab-btn-start');
+    const autoOtaWrap = document.getElementById('ab-auto-ota-wrap');
+    if (autoOtaWrap) autoOtaWrap.style.display = _abSelectedFormat === 'apk' ? 'flex' : 'none';
 
     if (radioApk) radioApk.checked = _abSelectedFormat === 'apk';
     if (radioAab) radioAab.checked = _abSelectedFormat === 'aab';
@@ -70,6 +72,10 @@ function _renderArtifactCard(type, info) {
         meta.innerHTML = `Terakhir dibuild: <strong style="color:#e2e8f0;">${_formatAbDate(info.mtime)}</strong>`;
         dlBtn.style.pointerEvents = 'auto';
         dlBtn.style.opacity = '1';
+        if (type === 'apk') {
+            const otaBtn = document.getElementById('ab-btn-upload-ota');
+            if (otaBtn) { otaBtn.disabled = false; otaBtn.style.opacity = '1'; }
+        }
     } else {
         badge.textContent = 'Belum Dibuild';
         badge.style.background = 'rgba(148,163,184,0.16)';
@@ -77,6 +83,10 @@ function _renderArtifactCard(type, info) {
         meta.textContent = `Belum ada file app-release.${type}. Klik Mulai Build di atas.`;
         dlBtn.style.pointerEvents = 'none';
         dlBtn.style.opacity = '0.45';
+        if (type === 'apk') {
+            const otaBtn = document.getElementById('ab-btn-upload-ota');
+            if (otaBtn) { otaBtn.disabled = true; otaBtn.style.opacity = '0.45'; }
+        }
     }
 }
 
@@ -138,6 +148,8 @@ function _appendAbLog(text, stream) {
 
 function _setAbBuildingState(isBuilding) {
     const startBtn = document.getElementById('ab-btn-start');
+    const autoOtaWrap = document.getElementById('ab-auto-ota-wrap');
+    if (autoOtaWrap) autoOtaWrap.style.display = _abSelectedFormat === 'apk' ? 'flex' : 'none';
     const cancelBtn = document.getElementById('ab-btn-cancel');
     if (startBtn) {
         startBtn.disabled = isBuilding;
@@ -219,6 +231,12 @@ function startAndroidBuild() {
                     stageEl.textContent = `✅ Build ${msg.format.toUpperCase()} selesai! Siap diunduh di bawah.`;
                     stageEl.style.color = '#34d399';
                 }
+                const autoOtaChk = document.getElementById('ab-auto-ota-chk');
+                if (msg.format === 'apk' && autoOtaChk && autoOtaChk.checked) {
+                    refreshAndroidBuildStatus();
+                    setTimeout(() => uploadApkToOtaServer(true), 400);
+                    return;
+                }
             } else {
                 if (stageEl) {
                     stageEl.textContent = `❌ ${msg.message || 'Build gagal.'}`;
@@ -271,4 +289,97 @@ async function openAndroidBuildFolder(format) {
     } catch (err) {
         alert(`Gagal membuka folder: ${err.message}`);
     }
+}
+
+function uploadApkToOtaServer(appendLog = false) {
+    if (_abEventSource) {
+        _abEventSource.close();
+        _abEventSource = null;
+    }
+
+    const wrap = document.getElementById('ab-progress-wrap');
+    const logBox = document.getElementById('ab-log-box');
+    const bar = document.getElementById('ab-progress-bar');
+    const pctEl = document.getElementById('ab-pct');
+    const stageEl = document.getElementById('ab-stage-label');
+    const timerEl = document.getElementById('ab-timer');
+    const otaBtn = document.getElementById('ab-btn-upload-ota');
+
+    if (wrap) wrap.style.display = 'flex';
+    if (logBox && !appendLog) logBox.innerHTML = '';
+    if (bar) bar.style.width = '10%';
+    if (pctEl) pctEl.textContent = '10%';
+    if (stageEl) {
+        stageEl.textContent = '☁️ Mengunggah APK ke Server OTA (ota.absenta.id)...';
+        stageEl.style.color = '#c4b5fd';
+    }
+
+    _setAbBuildingState(true);
+    if (otaBtn) {
+        otaBtn.disabled = true;
+        otaBtn.textContent = '⏳ Mengunggah ke Server OTA...';
+        otaBtn.style.opacity = '0.6';
+    }
+
+    _abStartTime = Date.now();
+    _stopAbTimer();
+    _abTimerInterval = setInterval(() => {
+        const secs = Math.floor((Date.now() - _abStartTime) / 1000);
+        const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+        const ss = String(secs % 60).padStart(2, '0');
+        if (timerEl) timerEl.textContent = `⏱️ ${mm}:${ss}`;
+    }, 1000);
+
+    const es = new EventSource('/api/android-build/upload-ota-apk');
+    _abEventSource = es;
+
+    const resetOtaBtn = () => {
+        if (otaBtn) {
+            otaBtn.textContent = '☁️ Upload APK ke Server OTA (ota.absenta.id)';
+        }
+    };
+
+    es.onmessage = (evt) => {
+        let msg;
+        try { msg = JSON.parse(evt.data); } catch (_) { return; }
+
+        if (msg.type === 'log') {
+            _appendAbLog(msg.text, msg.stream);
+        } else if (msg.type === 'progress') {
+            if (bar && typeof msg.pct === 'number') bar.style.width = `${msg.pct}%`;
+            if (pctEl && typeof msg.pct === 'number') pctEl.textContent = `${msg.pct}%`;
+            if (stageEl && msg.stage) stageEl.textContent = msg.stage;
+        } else if (msg.type === 'done') {
+            es.close();
+            _abEventSource = null;
+            _stopAbTimer();
+            _setAbBuildingState(false);
+            resetOtaBtn();
+
+            if (msg.success) {
+                if (bar) bar.style.width = '100%';
+                if (pctEl) pctEl.textContent = '100%';
+                if (stageEl) {
+                    stageEl.innerHTML = `✅ Master APK live di <a href="${msg.otaUrl}" target="_blank" style="color:#6ee7b7; text-decoration:underline;">ota.absenta.id</a>!`;
+                    stageEl.style.color = '#34d399';
+                }
+            } else {
+                if (stageEl) {
+                    stageEl.textContent = `❌ ${msg.message || 'Upload OTA gagal.'}`;
+                    stageEl.style.color = '#fca5a5';
+                }
+            }
+            refreshAndroidBuildStatus();
+        }
+    };
+
+    es.onerror = () => {
+        es.close();
+        _abEventSource = null;
+        _stopAbTimer();
+        _setAbBuildingState(false);
+        resetOtaBtn();
+        _appendAbLog('⚠️ Koneksi stream upload OTA terputus.', 'warn');
+        refreshAndroidBuildStatus();
+    };
 }
