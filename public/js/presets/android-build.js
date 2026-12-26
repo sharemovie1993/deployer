@@ -102,6 +102,10 @@ async function refreshAndroidBuildStatus() {
         if (subtitle) {
             subtitle.innerHTML = `<code style="color:#38bdf8;">${data.applicationId}</code> • Versi <strong style="color:#e2e8f0;">v${data.versionName}</strong> (versionCode ${data.versionCode})`;
         }
+        const vNameInput = document.getElementById('ab-input-vname');
+        const vCodeInput = document.getElementById('ab-input-vcode');
+        if (vNameInput && document.activeElement !== vNameInput) vNameInput.value = data.versionName;
+        if (vCodeInput && document.activeElement !== vCodeInput) vCodeInput.value = data.versionCode;
 
         if (banner) {
             if (!data.androidDirExists || !data.javaHome) {
@@ -272,6 +276,50 @@ async function cancelAndroidBuild() {
     if (stageEl) {
         stageEl.textContent = '🛑 Build dibatalkan.';
         stageEl.style.color = '#fde68a';
+    }
+}
+
+function bumpAndroidPatchVersion() {
+    const vNameInput = document.getElementById('ab-input-vname');
+    const vCodeInput = document.getElementById('ab-input-vcode');
+    if (!vNameInput || !vCodeInput) return;
+    const parts = (vNameInput.value || '1.0.0').split('.').map((n) => parseInt(n, 10) || 0);
+    while (parts.length < 3) parts.push(0);
+    parts[2] += 1;
+    vNameInput.value = `${parts[0]}.${parts[1]}.${parts[2]}`;
+    vCodeInput.value = String((parseInt(vCodeInput.value, 10) || 1) + 1);
+}
+
+async function saveAndroidSsotVersion() {
+    const vNameInput = document.getElementById('ab-input-vname');
+    const vCodeInput = document.getElementById('ab-input-vcode');
+    const btn = document.getElementById('ab-btn-save-version');
+    if (!vNameInput || !vCodeInput) return;
+
+    const versionName = vNameInput.value.trim();
+    const versionCode = parseInt(vCodeInput.value, 10);
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Menyimpan...'; }
+
+    try {
+        const res = await fetch('/api/android-build/version', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ versionName, versionCode })
+        });
+        const data = await res.json();
+        if (!data.success) {
+            alert(data.message || 'Gagal menyimpan versi.');
+        } else {
+            await refreshAndroidBuildStatus();
+            if (btn) {
+                btn.textContent = '✅ Tersinkron!';
+                setTimeout(() => { btn.textContent = '💾 Simpan & Sinkronkan'; }, 1800);
+            }
+        }
+    } catch (err) {
+        alert(`Error: ${err.message}`);
+    } finally {
+        if (btn) btn.disabled = false;
     }
 }
 

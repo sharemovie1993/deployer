@@ -54,6 +54,64 @@ function getVersionedFileName(meta, format) {
     return `Absenta-v${meta.versionName}-b${meta.versionCode}-release.${format}`;
 }
 
+/**
+ * SSOT Version Sync Helper:
+ * Menyelaraskan versionName & versionCode secara atomik di:
+ * 1. absenta_frontend/android/app/build.gradle (versionName & versionCode)
+ * 2. absenta_frontend/package.json (version)
+ */
+function syncProjectVersion(targetVersionName, targetVersionCode) {
+    const gradlePath = path.join(ANDROID_DIR, 'app', 'build.gradle');
+    const pkgPath = path.join(FRONTEND_DIR, 'package.json');
+    const updated = [];
+
+    if (fs.existsSync(gradlePath)) {
+        let gradle = fs.readFileSync(gradlePath, 'utf8');
+        const nextGradle = gradle
+            .replace(/(versionCode\s+)\d+/, `$1${targetVersionCode}`)
+            .replace(/(versionName\s+["'])[^"']+(["'])/, `$1${targetVersionName}$2`);
+        if (nextGradle !== gradle) {
+            fs.writeFileSync(gradlePath, nextGradle, 'utf8');
+            updated.push('android/app/build.gradle');
+        }
+    }
+
+    if (fs.existsSync(pkgPath)) {
+        const pkgRaw = fs.readFileSync(pkgPath, 'utf8');
+        const nextPkgRaw = pkgRaw.replace(/("version"\s*:\s*")[^"]+(")/, `$1${targetVersionName}$2`);
+        if (nextPkgRaw !== pkgRaw) {
+            fs.writeFileSync(pkgPath, nextPkgRaw, 'utf8');
+            updated.push('package.json');
+        }
+    }
+
+    return { versionName: targetVersionName, versionCode: targetVersionCode, updated };
+}
+
+async function handleAndroidBuildUpdateVersion(req, res) {
+    const body = await readJsonBody(req);
+    const versionName = String(body.versionName || '').trim();
+    const versionCode = parseInt(body.versionCode, 10);
+
+    if (!/^\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?$/.test(versionName)) {
+        return sendJson(res, 400, { success: false, message: 'Format versionName tidak valid (gunakan format semver misal 1.1.0).' });
+    }
+    if (!Number.isInteger(versionCode) || versionCode < 1) {
+        return sendJson(res, 400, { success: false, message: 'versionCode harus berupa angka bulat >= 1.' });
+    }
+
+    try {
+        const result = syncProjectVersion(versionName, versionCode);
+        return sendJson(res, 200, {
+            success: true,
+            ...result,
+            message: `Versi disinkronkan ke v${versionName} (code ${versionCode}) di build.gradle & package.json.`
+        });
+    } catch (err) {
+        return sendJson(res, 500, { success: false, message: `Gagal memperbarui versi: ${err.message}` });
+    }
+}
+
 function getArtifactInfo(filePath) {
     try {
         if (fs.existsSync(filePath)) {
@@ -189,6 +247,13 @@ function handleAndroidBuildStream(req, res, parsedUrl) {
     }
 
     const meta = readGradleMetadata();
+    // SSOT Auto-Sync: pastikan package.json selalu sinkron dengan build.gradle sebelum build jalan
+    try {
+        const syncRes = syncProjectVersion(meta.versionName, meta.versionCode);
+        if (syncRes.updated.length > 0) {
+            emit({ type: 'log', stream: 'info', text: `🔄 SSOT Version Sync otomatis memperbarui: ${syncRes.updated.join(', ')} → v${meta.versionName}` });
+        }
+    } catch (_) {}
     const hasReleaseKeystore = fs.existsSync(path.join(ANDROID_DIR, 'keystore.properties'));
     const gradleTask = format === 'aab' ? 'bundleRelease' : 'assembleRelease';
 
@@ -571,5 +636,6 @@ module.exports = {
     handleAndroidBuildDownload,
     handleAndroidBuildOpenFolder,
     handleAndroidBuildCancel,
-    handleAndroidUploadOtaApk
+    handleAndroidUploadOtaApk,
+    handleAndroidBuildUpdateVersion
 };
