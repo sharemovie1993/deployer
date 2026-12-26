@@ -3,6 +3,8 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const ROOT_DIR = path.join(__dirname, '..', '..');
+const LOGS_DIR = path.join(ROOT_DIR, 'logs');
+const LAST_BUILD_LOG_PATH = path.join(LOGS_DIR, 'android-build-last.log');
 const FRONTEND_DIR = path.resolve(ROOT_DIR, '..', 'Project Absenta', 'absenta_frontend');
 const ANDROID_DIR = path.join(FRONTEND_DIR, 'android');
 
@@ -137,9 +139,26 @@ function handleAndroidBuildStream(req, res, parsedUrl) {
         'Connection': 'keep-alive'
     });
 
+    if (!fs.existsSync(LOGS_DIR)) {
+        try { fs.mkdirSync(LOGS_DIR, { recursive: true }); } catch (_) {}
+    }
+    let logStream = null;
+    try {
+        logStream = fs.createWriteStream(LAST_BUILD_LOG_PATH, { flags: 'w', encoding: 'utf8' });
+    } catch (_) {}
+
     const emit = (payload) => {
+        if (payload && payload.type === 'log' && payload.text && logStream) {
+            try { logStream.write(`[${new Date().toISOString()}] ${payload.text}\n`); } catch (_) {}
+        }
         if (!res.writableEnded) {
             res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        }
+    };
+    const closeLog = () => {
+        if (logStream) {
+            try { logStream.end(); } catch (_) {}
+            logStream = null;
         }
     };
 
@@ -245,12 +264,15 @@ function handleAndroidBuildStream(req, res, parsedUrl) {
             if (cancelledByClient) {
                 emit({ type: 'log', stream: 'warn', text: '🛑 Build dibatalkan.' });
                 emit({ type: 'done', success: false, cancelled: true, message: 'Build dibatalkan.' });
+                closeLog();
                 return res.end();
             }
 
             if (code !== 0) {
                 emit({ type: 'log', stream: 'stderr', text: `❌ Gradle selesai dengan exit code ${code}${errMsg ? ` (${errMsg})` : ''}` });
+                emit({ type: 'log', stream: 'info', text: `📄 Log lengkap tersimpan di: ${LAST_BUILD_LOG_PATH}` });
                 emit({ type: 'done', success: false, message: `Build Gradle gagal (exit code ${code}). Cek log di atas.` });
+                closeLog();
                 return res.end();
             }
 
@@ -285,6 +307,7 @@ function handleAndroidBuildStream(req, res, parsedUrl) {
                 artifact,
                 downloadUrl: `/api/android-build/download?format=${format}`
             });
+            closeLog();
             res.end();
         });
     };
@@ -395,9 +418,26 @@ function handleAndroidUploadOtaApk(req, res) {
         'Connection': 'keep-alive'
     });
 
+    if (!fs.existsSync(LOGS_DIR)) {
+        try { fs.mkdirSync(LOGS_DIR, { recursive: true }); } catch (_) {}
+    }
+    let logStream = null;
+    try {
+        logStream = fs.createWriteStream(LAST_BUILD_LOG_PATH, { flags: 'w', encoding: 'utf8' });
+    } catch (_) {}
+
     const emit = (payload) => {
+        if (payload && payload.type === 'log' && payload.text && logStream) {
+            try { logStream.write(`[${new Date().toISOString()}] ${payload.text}\n`); } catch (_) {}
+        }
         if (!res.writableEnded) {
             res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        }
+    };
+    const closeLog = () => {
+        if (logStream) {
+            try { logStream.end(); } catch (_) {}
+            logStream = null;
         }
     };
 

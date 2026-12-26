@@ -275,6 +275,14 @@ async function cancelAndroidBuild() {
     }
 }
 
+function copyAndroidBuildLog() {
+    const box = document.getElementById('ab-log-box');
+    if (!box) return;
+    navigator.clipboard?.writeText(box.textContent || '').then(() => {
+        alert('Log build berhasil disalin ke clipboard.');
+    }).catch(() => {});
+}
+
 async function openAndroidBuildFolder(format) {
     try {
         const res = await fetch('/api/android-build/open-folder', {
