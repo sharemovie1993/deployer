@@ -1,11 +1,13 @@
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 
 const ROOT_DIR = path.join(__dirname, '..', '..');
 const LOGS_DIR = path.join(ROOT_DIR, 'logs');
 const LAST_BUILD_LOG_PATH = path.join(LOGS_DIR, 'android-build-last.log');
-const FRONTEND_DIR = path.resolve(ROOT_DIR, '..', 'Project Absenta', 'absenta_frontend');
+const BUILD_STATE_PATH = path.join(LOGS_DIR, 'android-build-state.json');
+const REPO_ROOT = path.resolve(ROOT_DIR, '..', 'Project Absenta');
+const FRONTEND_DIR = path.join(REPO_ROOT, 'absenta_frontend');
 const ANDROID_DIR = path.join(FRONTEND_DIR, 'android');
 
 const APK_REL_PATH = path.join('app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
@@ -170,8 +172,164 @@ function killProcessTree(proc) {
     } catch (_) {}
 }
 
+function readBuildState() {
+    try {
+        if (fs.existsSync(BUILD_STATE_PATH)) {
+            return JSON.parse(fs.readFileSync(BUILD_STATE_PATH, 'utf8'));
+        }
+    } catch (_) {}
+    return {};
+}
+
+function saveBuildState(state) {
+    try {
+        if (!fs.existsSync(LOGS_DIR)) fs.mkdirSync(LOGS_DIR, { recursive: true });
+        fs.writeFileSync(BUILD_STATE_PATH, JSON.stringify(state, null, 2), 'utf8');
+    } catch (_) {}
+}
+
+function runGitSafe(args) {
+    try {
+        return execFileSync('git', args, {
+            cwd: REPO_ROOT,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'ignore'],
+            windowsHide: true
+        }).trim();
+    } catch (_) {
+        return '';
+    }
+}
+
+function bumpSemver(versionName, bumpType) {
+    const parts = String(versionName || '1.0.0').split('.').map((n) => parseInt(n, 10) || 0);
+    while (parts.length < 3) parts.push(0);
+    if (bumpType === 'major') return `${parts[0] + 1}.0.0`;
+    if (bumpType === 'minor') return `${parts[0]}.${parts[1] + 1}.0`;
+    if (bumpType === 'patch') return `${parts[0]}.${parts[1]}.${parts[2] + 1}`;
+    return `${parts[0]}.${parts[1]}.${parts[2]}`;
+}
+
+/**
+ * Smart Versioning Engine:
+ * Menganalisis perubahan Git di absenta_frontend sejak build terakhir:
+ * - Tidak ada perubahan -> pertahankan versi saat ini (tidak bump sia-sia)
+ * - Commit BREAKING / feat!: -> major (+1.0.0)
+ * - Commit feat: / feat(...) -> minor (+0.1.0)
+ * - Commit fix:/perf:/refactor:/chore: atau working tree berubah -> patch (+0.0.1)
+ */
+function detectSmartVersionRecommendation(meta) {
+    const state = readBuildState();
+    const currentCommit = runGitSafe(['rev-parse', 'HEAD']);
+    const currentShort = currentCommit ? currentCommit.slice(0, 8) : '';
+    const lastBuiltCommit = state.lastBuiltCommit || '';
+    const lastBuiltShort = lastBuiltCommit ? lastBuiltCommit.slice(0, 8) : '';
+
+    // Cek perubahan lokal yang belum di-commit di absenta_frontend (abaikan build/ & gradle cache)
+    const dirtyRaw = runGitSafe(['status', '--porcelain', '--', 'absenta_frontend/src', 'absenta_frontend/android/app/src', 'absenta_frontend/android/app/build.gradle', 'absenta_frontend/capacitor.config.ts']);
+    const dirtyFiles = dirtyRaw ? dirtyRaw.split(/\r?\n/).filter(Boolean) : [];
+
+    // Jika belum pernah tercatat di build-state (build pertama via UI Deployer baru),
+    // gunakan versi saat ini sebagai baseline tanpa auto-bump ganda.
+    if (!lastBuiltCommit) {
+        return {
+            hasChanges: false,
+            isFirstBaseline: true,
+            commitsCount: 0,
+            dirtyCount: dirtyFiles.length,
+            currentCommit: currentShort,
+            lastBuiltCommit: '',
+            bumpType: 'none',
+            recommendedVersionName: meta.versionName,
+            recommendedVersionCode: meta.versionCode,
+            reason: `Baseline awal v${meta.versionName} (code ${meta.versionCode}) — build berikutnya akan otomatis mendeteksi perubahan Git.`,
+            recentCommits: []
+        };
+    }
+
+    let commits = [];
+    if (currentCommit && currentCommit !== lastBuiltCommit) {
+        const logOut = runGitSafe([
+            'log',
+            `${lastBuiltCommit}..HEAD`,
+            '--pretty=format:%s',
+            '--',
+            'absenta_frontend'
+        ]);
+        if (logOut) {
+            commits = logOut.split(/\r?\n/).filter(Boolean);
+        }
+    }
+
+    if (commits.length === 0 && dirtyFiles.length === 0) {
+        return {
+            hasChanges: false,
+            isFirstBaseline: false,
+            commitsCount: 0,
+            dirtyCount: 0,
+            currentCommit: currentShort,
+            lastBuiltCommit: lastBuiltShort,
+            bumpType: 'none',
+            recommendedVersionName: meta.versionName,
+            recommendedVersionCode: meta.versionCode,
+            reason: `Tidak ada perubahan kode sejak build terakhir (${lastBuiltShort}). Versi tetap v${meta.versionName}.`,
+            recentCommits: []
+        };
+    }
+
+    let bumpType = 'patch';
+    if (commits.some((m) => /BREAKING CHANGE|^[a-z]+(\([^)]+\))?!:/i.test(m))) {
+        bumpType = 'major';
+    } else if (commits.some((m) => /^feat(\([^)]+\))?:/i.test(m))) {
+        bumpType = 'minor';
+    }
+
+    // Jika user sudah menaikkan versionName/versionCode secara manual dibanding state build terakhir,
+    // hormati versi manual tersebut (jangan double-bump!).
+    const alreadyBumpedManually =
+        state.lastBuiltVersionCode &&
+        meta.versionCode > state.lastBuiltVersionCode;
+
+    if (alreadyBumpedManually) {
+        return {
+            hasChanges: false,
+            isFirstBaseline: false,
+            commitsCount: commits.length,
+            dirtyCount: dirtyFiles.length,
+            currentCommit: currentShort,
+            lastBuiltCommit: lastBuiltShort,
+            bumpType: 'none',
+            recommendedVersionName: meta.versionName,
+            recommendedVersionCode: meta.versionCode,
+            reason: `Versi sudah dinaikkan manual ke v${meta.versionName} (code ${meta.versionCode}) sejak build terakhir.`,
+            recentCommits: commits.slice(0, 5)
+        };
+    }
+
+    const recommendedVersionName = bumpSemver(meta.versionName, bumpType);
+    const recommendedVersionCode = meta.versionCode + 1;
+    const summaryParts = [];
+    if (commits.length > 0) summaryParts.push(`${commits.length} commit baru`);
+    if (dirtyFiles.length > 0) summaryParts.push(`${dirtyFiles.length} file lokal diubah`);
+
+    return {
+        hasChanges: true,
+        isFirstBaseline: false,
+        commitsCount: commits.length,
+        dirtyCount: dirtyFiles.length,
+        currentCommit: currentShort,
+        lastBuiltCommit: lastBuiltShort,
+        bumpType,
+        recommendedVersionName,
+        recommendedVersionCode,
+        reason: `Terdeteksi ${summaryParts.join(' + ')} (${bumpType.toUpperCase()}) → otomatis naik ke v${recommendedVersionName} (code ${recommendedVersionCode}).`,
+        recentCommits: commits.slice(0, 5)
+    };
+}
+
 function handleAndroidBuildStatus(req, res) {
     const meta = readGradleMetadata();
+    const smartVersion = detectSmartVersionRecommendation(meta);
     const apkPath = path.join(ANDROID_DIR, APK_REL_PATH);
     const aabPath = path.join(ANDROID_DIR, AAB_REL_PATH);
     const otaCopyPath = path.join(ROOT_DIR, 'Absenta-Master-OTA.apk');
@@ -187,6 +345,7 @@ function handleAndroidBuildStatus(req, res) {
         applicationId: meta.applicationId,
         versionName: meta.versionName,
         versionCode: meta.versionCode,
+        smartVersion,
         hasReleaseKeystore: fs.existsSync(keystorePropsPath),
         apk: getArtifactInfo(apkPath),
         aab: getArtifactInfo(aabPath),
@@ -226,6 +385,7 @@ function handleAndroidBuildStream(req, res, parsedUrl) {
 
     const format = (parsedUrl.searchParams.get('format') || 'apk').toLowerCase() === 'aab' ? 'aab' : 'apk';
     const runCapSync = parsedUrl.searchParams.get('capSync') === '1';
+    const enableSmartBump = parsedUrl.searchParams.get('smartBump') !== '0';
 
     if (activeBuildProc) {
         emit({ type: 'log', stream: 'stderr', text: `❌ Masih ada proses build (${activeBuildFormat?.toUpperCase()}) yang sedang berjalan.` });
@@ -246,12 +406,19 @@ function handleAndroidBuildStream(req, res, parsedUrl) {
         return res.end();
     }
 
-    const meta = readGradleMetadata();
-    // SSOT Auto-Sync: pastikan package.json selalu sinkron dengan build.gradle sebelum build jalan
+    let meta = readGradleMetadata();
+    // Smart Auto-Versioning & SSOT Sync sebelum build dimulai
     try {
-        const syncRes = syncProjectVersion(meta.versionName, meta.versionCode);
-        if (syncRes.updated.length > 0) {
-            emit({ type: 'log', stream: 'info', text: `🔄 SSOT Version Sync otomatis memperbarui: ${syncRes.updated.join(', ')} → v${meta.versionName}` });
+        const smart = detectSmartVersionRecommendation(meta);
+        if (enableSmartBump && smart.hasChanges) {
+            syncProjectVersion(smart.recommendedVersionName, smart.recommendedVersionCode);
+            meta = readGradleMetadata();
+            emit({ type: 'log', stream: 'success', text: `✨ Smart Auto-Versioning: ${smart.reason}` });
+        } else {
+            const syncRes = syncProjectVersion(meta.versionName, meta.versionCode);
+            if (syncRes.updated.length > 0) {
+                emit({ type: 'log', stream: 'info', text: `🔄 SSOT Version Sync otomatis memperbarui: ${syncRes.updated.join(', ')} → v${meta.versionName}` });
+            }
         }
     } catch (_) {}
     const hasReleaseKeystore = fs.existsSync(path.join(ANDROID_DIR, 'keystore.properties'));
@@ -372,6 +539,16 @@ function handleAndroidBuildStream(req, res, parsedUrl) {
             }
 
             const artifact = getArtifactInfo(targetPath);
+            // Simpan baseline build terakhir agar Smart Auto-Versioning tahu commit terakhir yang sudah dibuild
+            const currentHead = runGitSafe(['rev-parse', 'HEAD']);
+            saveBuildState({
+                lastBuiltCommit: currentHead,
+                lastBuiltVersionName: meta.versionName,
+                lastBuiltVersionCode: meta.versionCode,
+                lastBuiltFormat: format,
+                lastBuiltAt: new Date().toISOString()
+            });
+
             emit({ type: 'progress', pct: 100, stage: `Build ${format.toUpperCase()} selesai!` });
             emit({ type: 'log', stream: 'success', text: `✅ BUILD BERHASIL! File: ${artifact.path} (${artifact.sizeMB} MB)` });
             emit({

@@ -107,6 +107,18 @@ async function refreshAndroidBuildStatus() {
         if (vNameInput && document.activeElement !== vNameInput) vNameInput.value = data.versionName;
         if (vCodeInput && document.activeElement !== vCodeInput) vCodeInput.value = data.versionCode;
 
+        const smartNote = document.getElementById('ab-smart-version-note');
+        if (smartNote && data.smartVersion) {
+            const sv = data.smartVersion;
+            if (sv.hasChanges) {
+                smartNote.style.color = '#6ee7b7';
+                smartNote.innerHTML = `✨ <strong>${sv.reason}</strong>`;
+            } else {
+                smartNote.style.color = '#94a3b8';
+                smartNote.textContent = `✅ ${sv.reason}`;
+            }
+        }
+
         if (banner) {
             if (!data.androidDirExists || !data.javaHome) {
                 banner.style.background = 'rgba(239, 68, 68, 0.14)';
@@ -207,7 +219,9 @@ function startAndroidBuild() {
     }, 1000);
 
     const capSync = capSyncChk && capSyncChk.checked ? '1' : '0';
-    const url = `/api/android-build/stream?format=${encodeURIComponent(_abSelectedFormat)}&capSync=${capSync}`;
+    const smartBumpChk = document.getElementById('ab-smart-bump-chk');
+    const smartBump = smartBumpChk && !smartBumpChk.checked ? '0' : '1';
+    const url = `/api/android-build/stream?format=${encodeURIComponent(_abSelectedFormat)}&capSync=${capSync}&smartBump=${smartBump}`;
 
     const es = new EventSource(url);
     _abEventSource = es;
