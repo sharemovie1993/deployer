@@ -11,6 +11,7 @@ const { handleBenchmarkIops } = require('./controllers/benchmark.controller');
 const { handleGetGitStatus } = require('./controllers/git.controller');
 const { handleStreamCbtStressTest, handleStopCbtStressTest } = require('./controllers/stress.controller');
 const { handleRunBackup, handleListBackups, handleDownloadBackup, handleGetBackupSchedule, handleSaveBackupSchedule } = require('./controllers/backup.controller');
+const { handleAndroidBuildStatus, handleAndroidBuildStream, handleAndroidBuildDownload, handleAndroidBuildOpenFolder, handleAndroidBuildCancel } = require('./controllers/android-build.controller');
 
 const {
     handleStreamQuickUpdate,
@@ -154,6 +155,13 @@ function handleRequest(req, res) {
     if (pathname === '/api/backup-download' && req.method === 'GET') return handleDownloadBackup(req, res, parsedUrl);
     if (pathname === '/api/backup-schedule' && req.method === 'GET') return handleGetBackupSchedule(req, res, parsedUrl);
     if (pathname === '/api/backup-schedule' && req.method === 'POST') return handleSaveBackupSchedule(req, res, parsedUrl);
+
+    // 6c. Local Android APK & Play Store AAB Builder API
+    if (pathname === '/api/android-build/status' && req.method === 'GET') return handleAndroidBuildStatus(req, res);
+    if (pathname === '/api/android-build/stream' && req.method === 'GET') return handleAndroidBuildStream(req, res, parsedUrl);
+    if (pathname === '/api/android-build/download' && req.method === 'GET') return handleAndroidBuildDownload(req, res, parsedUrl);
+    if (pathname === '/api/android-build/open-folder' && req.method === 'POST') return handleAndroidBuildOpenFolder(req, res);
+    if (pathname === '/api/android-build/cancel' && req.method === 'POST') return handleAndroidBuildCancel(req, res);
 
     // 7. SSE Real-Time Stream Handlers
     if (pathname === '/api/stream-quick-update' && req.method === 'GET') return handleStreamQuickUpdate(req, res, parsedUrl);

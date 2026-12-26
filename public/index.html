@@ -27,6 +27,7 @@
             <button class="mode-tab-btn" id="mode-btn-logs" onclick="switchAppMode('logs')">📜 Monitor Log Server (PM2)</button>
             <button class="mode-tab-btn" id="mode-btn-health" onclick="switchAppMode('health')">🩺 System Health & Services</button>
             <button class="mode-tab-btn" id="mode-btn-audit" onclick="switchAppMode('audit')">🛡️ Audit Hardening & Tuning</button>
+            <button class="mode-tab-btn" id="mode-btn-android-build" onclick="openAndroidBuildModal()" style="border: 1px solid rgba(52,211,153,0.45); color: #6ee7b7; background: rgba(16,185,129,0.12);" title="Build APK Android atau AAB Google Play Store lokal &amp; unduh langsung">🤖 Build APK / AAB</button>
         </div>
     </div>
 
@@ -1002,6 +1003,9 @@
                 <button class="btn btn-secondary" id="btn-run-ota-release" type="button" onclick="runOtaMobileRelease()" style="border-color: rgba(167,139,250,0.55); color: #c4b5fd; background: rgba(139,92,246,0.12);" title="Build &amp; publikasikan bundle frontend ke Server OTA Mobile (ota.absenta.id)">
                     📱 2C. Rilis OTA Mobile (APK)
                 </button>
+                <button class="btn btn-secondary" id="btn-open-android-build" type="button" onclick="openAndroidBuildModal()" style="border-color: rgba(52,211,153,0.55); color: #6ee7b7; background: rgba(16,185,129,0.12);" title="Build file APK (install langsung) atau AAB (Google Play Store) lalu unduh atau buka foldernya">
+                    🤖 2D. Build APK / AAB Android
+                </button>
             </div>
 
             <!-- 3. PANEL TRANSPARANSI PROGRES 5-FASE & PROGRESS BAR -->
@@ -1342,6 +1346,7 @@
 <!-- @@include('modals/iops-modal.html') -->
 <!-- @@include('modals/purge-modal.html') -->
 <!-- @@include('modals/backup-modal.html') -->
+<!-- @@include('modals/android-build-modal.html') -->
 
 <script src="/js/preset-picker.js?v=20261127_v5"></script>
 <script src="/js/app.js?v=20261127_v5"></script>
@@ -1350,6 +1355,7 @@
 <script src="/js/presets/audit-report-pdf.js?v=20260919_v5"></script>
 <script src="/js/presets/benchmark-iops.js?v=20260919_v5"></script>
 <script src="/js/presets/backup-db.js?v=20261201_v1"></script>
+<script src="/js/presets/android-build.js?v=20261226_v1"></script>
 <script src="/js/presets/presets-ui.js?v=20260919_v5"></script>
 <script src="/js/presets/presets-runner.js?v=20260919_v5"></script>
 <script src="/js/presets.js?v=20260919_v5"></script>
