@@ -1,5 +1,7 @@
 const path = require('path');
-const { spawn } = require('child_process');
+const os = require('os');
+const fs = require('fs');
+const { spawn, execFileSync } = require('child_process');
 const { executeSshCommand, cleanupSafeKey } = require('../ssh-helper');
 
 const ROOT_DIR = path.join(__dirname, '..', '..');
@@ -33,19 +35,85 @@ function parseQuorumSummary(stdout) {
     const totalMatch = stdout.match(/Total votes:\s*(\d+)/i);
     const quorumMatch = stdout.match(/Quorum:\s*(\d+)/i);
     const nodesMatch = stdout.match(/Nodes:\s*(\d+)/i);
+    const clusterNameMatch = stdout.match(/Name:\s*([^\r\n]+)/i);
+
+    // Parse Membership table (online nodes)
+    const onlineNodes = [];
+    const lines = stdout.split(/\r?\n/);
+    let inMembership = false;
+    for (const line of lines) {
+        if (/^Membership information/i.test(line.trim())) {
+            inMembership = true;
+            continue;
+        }
+        if (inMembership && /^===/.test(line.trim())) break;
+        if (inMembership) {
+            const m = line.trim().match(/^(0x[0-9a-f]+)\s+(\d+)\s+([^\s(]+)(.*)$/i);
+            if (m) {
+                onlineNodes.push({
+                    nodeId: m[1],
+                    votes: parseInt(m[2], 10),
+                    ip: m[3],
+                    isLocal: /\(local\)/i.test(m[4] || ''),
+                });
+            }
+        }
+    }
 
     return {
+        clusterName: clusterNameMatch ? clusterNameMatch[1].trim() : 'Proxmox Cluster',
         quorate: quorateMatch ? quorateMatch[1].toLowerCase() === 'yes' : null,
         expectedVotes: expectedMatch ? parseInt(expectedMatch[1], 10) : null,
         totalVotes: totalMatch ? parseInt(totalMatch[1], 10) : null,
         quorumRequired: quorumMatch ? parseInt(quorumMatch[1], 10) : null,
-        nodesOnline: nodesMatch ? parseInt(nodesMatch[1], 10) : null,
+        nodesOnline: nodesMatch ? parseInt(nodesMatch[1], 10) : onlineNodes.length,
+        onlineNodes,
     };
+}
+
+function parseGuests(stdout) {
+    const guests = [];
+    const vmSection = stdout.split('=== VM LIST ===')[1]?.split('=== CT LIST ===')[0] || '';
+    const ctSection = stdout.split('=== CT LIST ===')[1]?.split('=== NODE INFO ===')[0] || '';
+
+    for (const line of vmSection.split(/\r?\n/)) {
+        const m = line.trim().match(/^(\d+)\s+(\S+)\s+(running|stopped|paused)\s+(\d+)/i);
+        if (m) {
+            guests.push({
+                vmid: m[1],
+                name: m[2],
+                type: 'vm',
+                status: m[3].toLowerCase(),
+                memMb: parseInt(m[4], 10),
+            });
+        }
+    }
+
+    for (const line of ctSection.split(/\r?\n/)) {
+        // pct list format: VMID Status Lock Name
+        const m = line.trim().match(/^(\d+)\s+(running|stopped)\s+(?:\S+\s+)?(.+)$/i);
+        if (m) {
+            guests.push({
+                vmid: m[1],
+                name: m[3].trim(),
+                type: 'ct',
+                status: m[2].toLowerCase(),
+                memMb: null,
+            });
+        }
+    }
+
+    // Sort: running first, then by numeric VMID
+    guests.sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'running' ? -1 : 1;
+        return parseInt(a.vmid, 10) - parseInt(b.vmid, 10);
+    });
+    return guests;
 }
 
 /**
  * POST /api/proxmox/status
- * Checks Proxmox cluster quorum status (pvecm status) and VM/CT list.
+ * Checks Proxmox cluster quorum status (pvecm status), online nodes, and VM/CT list.
  */
 async function handleProxmoxStatus(req, res) {
     const body = await readJsonBody(req);
@@ -57,7 +125,16 @@ async function handleProxmoxStatus(req, res) {
         return sendJson(res, 400, { success: false, message: 'IP/Host Proxmox tidak valid.' });
     }
 
-    const cmd = 'pvecm status 2>&1; echo "=== VM LIST ==="; qm list 2>&1; echo "=== CT LIST ==="; pct list 2>&1';
+    const cmd = [
+        'pvecm status 2>&1',
+        'echo "=== VM LIST ==="',
+        'qm list 2>&1',
+        'echo "=== CT LIST ==="',
+        'pct list 2>&1',
+        'echo "=== NODE INFO ==="',
+        'hostname && uptime -p',
+    ].join('; ');
+
     const result = await executeSshCommand({ rawKeyPath: keyPath, user, ip, command: cmd, timeoutMs: 12000 });
     cleanupSafeKey(result.safeKey);
 
@@ -68,24 +145,31 @@ async function handleProxmoxStatus(req, res) {
             success: false,
             needsSshKey,
             message: needsSshKey
-                ? `SSH Key (${keyPath}) belum terdaftar di ${user}@${ip}. Gunakan tombol "Pasang SSH Key ke Proxmox" di bawah (cukup 1x saja).`
+                ? `SSH Key (${keyPath}) belum terdaftar di ${user}@${ip}. Buka "Pengaturan Koneksi" untuk pasang SSH Key (1x saja).`
                 : `Gagal terhubung ke ${user}@${ip}: ${errText}`,
             output: errText,
         });
     }
 
-    const summary = parseQuorumSummary(result.stdout || '');
+    const rawOut = result.stdout || result.stderr || '';
+    const summary = parseQuorumSummary(rawOut);
+    const guests = parseGuests(rawOut);
+    const nodeInfoPart = rawOut.split('=== NODE INFO ===')[1] || '';
+    const nodeInfoLines = nodeInfoPart.trim().split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
     return sendJson(res, 200, {
         success: true,
         summary,
-        output: result.stdout || result.stderr || '',
+        guests,
+        hostName: nodeInfoLines[0] || ip,
+        uptime: nodeInfoLines[1] || '',
+        output: rawOut,
     });
 }
 
 /**
  * POST /api/proxmox/fix-quorum
- * Runs `pvecm expected <votes>` to immediately resolve "waiting for quorum ..."
- * and optionally starts stopped VM IDs (e.g. 118).
+ * Runs `pvecm expected <votes>` to match the number of active PVE nodes.
  */
 async function handleProxmoxFixQuorum(req, res) {
     const body = await readJsonBody(req);
@@ -93,29 +177,18 @@ async function handleProxmoxFixQuorum(req, res) {
     const user = String(body.user || 'root').trim();
     const keyPath = String(body.keyPath || 'nginxonly.pem').trim();
     const expectedVotes = Math.max(1, Math.min(9, parseInt(body.expectedVotes || '1', 10) || 1));
-    const vmIdsRaw = String(body.startVmIds || '').trim();
-    const vmIds = vmIdsRaw
-        ? vmIdsRaw.split(/[,\s]+/).map((s) => s.trim()).filter((s) => /^\d{2,6}$/.test(s))
-        : [];
 
     if (!/^[\w.-]+$/.test(ip)) {
         return sendJson(res, 400, { success: false, message: 'IP/Host Proxmox tidak valid.' });
     }
 
-    const startPart = vmIds.length > 0
-        ? vmIds.map((id) => `echo ">>> Menjalankan VM ${id}..."; (qm start ${id} 2>&1 || pct start ${id} 2>&1 || true)`).join('; ')
-        : '';
-
     const cmd = [
-        `echo ">>> Menjalankan: pvecm expected ${expectedVotes}"`,
         `pvecm expected ${expectedVotes} 2>&1`,
         'sleep 1',
-        'echo "=== STATUS QUORUM TERKINI ==="',
         'pvecm status 2>&1',
-        startPart,
-    ].filter(Boolean).join('; ');
+    ].join('; ');
 
-    const result = await executeSshCommand({ rawKeyPath: keyPath, user, ip, command: cmd, timeoutMs: 25000 });
+    const result = await executeSshCommand({ rawKeyPath: keyPath, user, ip, command: cmd, timeoutMs: 18000 });
     cleanupSafeKey(result.safeKey);
 
     if (!result.success && !result.stdout) {
@@ -125,8 +198,8 @@ async function handleProxmoxFixQuorum(req, res) {
             success: false,
             needsSshKey,
             message: needsSshKey
-                ? `SSH Key (${keyPath}) belum terdaftar di ${user}@${ip}. Klik "Pasang SSH Key ke Proxmox" terlebih dahulu.`
-                : `Gagal memperbaiki quorum: ${errText}`,
+                ? `SSH Key (${keyPath}) belum terdaftar di ${user}@${ip}.`
+                : `Gagal mengatur quorum: ${errText}`,
             output: errText,
         });
     }
@@ -136,17 +209,56 @@ async function handleProxmoxFixQuorum(req, res) {
         success: true,
         summary,
         message: summary.quorate
-            ? `Quorum Proxmox BERHASIL dipulihkan (Quorate: Yes, Expected Votes: ${expectedVotes})${vmIds.length ? ` & VM ${vmIds.join(', ')} telah dipicu start.` : '.'}`
-            : `Perintah pvecm expected ${expectedVotes} telah dikirim. Periksa output status di bawah.`,
+            ? `Quorum Proxmox berhasil disetel ke ${expectedVotes} PVE aktif (Quorate: Yes)!`
+            : `Perintah pvecm expected ${expectedVotes} telah dikirim. Periksa jumlah PVE aktif.`,
         output: result.stdout || result.stderr || '',
+    });
+}
+
+/**
+ * POST /api/proxmox/vm-action
+ * 1-click Start / Stop / Reboot / Unlock for any VM or CT on the online Proxmox node.
+ */
+async function handleProxmoxVmAction(req, res) {
+    const body = await readJsonBody(req);
+    const ip = String(body.ip || '10.10.10.10').trim();
+    const user = String(body.user || 'root').trim();
+    const keyPath = String(body.keyPath || 'nginxonly.pem').trim();
+    const vmid = String(body.vmid || '').trim();
+    const type = body.type === 'ct' ? 'ct' : 'vm';
+    const action = String(body.action || '').trim().toLowerCase();
+
+    if (!/^[\w.-]+$/.test(ip) || !/^\d{2,6}$/.test(vmid)) {
+        return sendJson(res, 400, { success: false, message: 'IP atau VMID tidak valid.' });
+    }
+    if (!['start', 'stop', 'reboot', 'unlock'].includes(action)) {
+        return sendJson(res, 400, { success: false, message: 'Aksi tidak valid (start/stop/reboot/unlock).' });
+    }
+
+    const tool = type === 'ct' ? 'pct' : 'qm';
+    const cmd = `${tool} ${action} ${vmid} 2>&1`;
+
+    const result = await executeSshCommand({ rawKeyPath: keyPath, user, ip, command: cmd, timeoutMs: 25000 });
+    cleanupSafeKey(result.safeKey);
+
+    if (!result.success) {
+        return sendJson(res, 400, {
+            success: false,
+            message: `Gagal menjalankan ${tool} ${action} ${vmid}: ${(result.stderr || result.stdout || '').trim()}`,
+            output: (result.stdout + '\n' + result.stderr).trim(),
+        });
+    }
+
+    return sendJson(res, 200, {
+        success: true,
+        message: `Berhasil menjalankan ${action.toUpperCase()} pada ${type.toUpperCase()} ${vmid}.`,
+        output: (result.stdout || 'OK').trim(),
     });
 }
 
 /**
  * POST /api/proxmox/setup-ssh
  * One-time SSH key registration to Proxmox host.
- * Runs `pvecm expected 1` first (non-fatal) because Proxmox /root/.ssh/authorized_keys
- * symlinks to /etc/pve/priv/authorized_keys which is read-only when cluster has no quorum!
  */
 async function handleProxmoxSetupSsh(req, res) {
     const body = await readJsonBody(req);
@@ -159,11 +271,7 @@ async function handleProxmoxSetupSsh(req, res) {
         return sendJson(res, 400, { success: false, message: 'IP Proxmox dan Password root wajib diisi.' });
     }
 
-    const os = require('os');
-    const fs = require('fs');
-    const { execFileSync } = require('child_process');
     const keyFile = path.isAbsolute(keyName) ? keyName : path.join(ROOT_DIR, keyName);
-
     let pubKey = '';
     try {
         pubKey = execFileSync('ssh-keygen', ['-y', '-f', keyFile], { windowsHide: true, timeout: 5000 }).toString().trim();
@@ -214,7 +322,7 @@ async function handleProxmoxSetupSsh(req, res) {
         if (code === 0 && combined.includes('SSH_KEY_REGISTERED_OK')) {
             return sendJson(res, 200, {
                 success: true,
-                message: `SSH Key (${keyName}) berhasil dipasang ke ${user}@${ip}! Kini tombol Fix Quorum bisa dipakai 1-klik tanpa password.`,
+                message: `SSH Key (${keyName}) berhasil dipasang ke ${user}@${ip}!`,
                 output: combined,
             });
         }
@@ -234,5 +342,6 @@ async function handleProxmoxSetupSsh(req, res) {
 module.exports = {
     handleProxmoxStatus,
     handleProxmoxFixQuorum,
+    handleProxmoxVmAction,
     handleProxmoxSetupSsh,
 };

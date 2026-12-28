@@ -12,7 +12,7 @@ const { handleGetGitStatus } = require('./controllers/git.controller');
 const { handleStreamCbtStressTest, handleStopCbtStressTest } = require('./controllers/stress.controller');
 const { handleRunBackup, handleListBackups, handleDownloadBackup, handleGetBackupSchedule, handleSaveBackupSchedule } = require('./controllers/backup.controller');
 const { handleAndroidBuildStatus, handleAndroidBuildStream, handleAndroidBuildDownload, handleAndroidBuildOpenFolder, handleAndroidBuildCancel, handleAndroidUploadOtaApk, handleAndroidBuildUpdateVersion } = require('./controllers/android-build.controller');
-const { handleProxmoxStatus, handleProxmoxFixQuorum, handleProxmoxSetupSsh } = require('./controllers/proxmox.controller');
+const { handleProxmoxStatus, handleProxmoxFixQuorum, handleProxmoxVmAction, handleProxmoxSetupSsh } = require('./controllers/proxmox.controller');
 
 const {
     handleStreamQuickUpdate,
@@ -166,9 +166,10 @@ function handleRequest(req, res) {
     if (pathname === '/api/android-build/upload-ota-apk' && req.method === 'GET') return handleAndroidUploadOtaApk(req, res);
     if (pathname === '/api/android-build/version' && req.method === 'POST') return handleAndroidBuildUpdateVersion(req, res);
 
-    // 6d. Proxmox Cluster Quorum Rescue API
+    // 6d. Proxmox Cluster Quorum Rescue & Online PVE Tools API
     if (pathname === '/api/proxmox/status' && req.method === 'POST') return handleProxmoxStatus(req, res);
     if (pathname === '/api/proxmox/fix-quorum' && req.method === 'POST') return handleProxmoxFixQuorum(req, res);
+    if (pathname === '/api/proxmox/vm-action' && req.method === 'POST') return handleProxmoxVmAction(req, res);
     if (pathname === '/api/proxmox/setup-ssh' && req.method === 'POST') return handleProxmoxSetupSsh(req, res);
 
     // 7. SSE Real-Time Stream Handlers
