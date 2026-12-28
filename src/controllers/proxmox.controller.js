@@ -103,6 +103,20 @@ function parseGuests(stdout) {
         }
     }
 
+    // Parse optional guest IPs section (vm:118:10.10.10.116 / ct:103:10.10.10.x)
+    const ipMap = new Map();
+    const guestIpSection = stdout.split('=== GUEST IPS ===')[1]?.split('=== NODE INFO ===')[0] || '';
+    for (const line of guestIpSection.split(/\r?\n/)) {
+        const m = line.trim().match(/^(vm|ct):(\d+):(\d{1,3}(?:\.\d{1,3}){3})$/i);
+        if (m) {
+            ipMap.set(`${m[1].toLowerCase()}:${m[2]}`, m[3]);
+        }
+    }
+
+    for (const g of guests) {
+        g.ip = ipMap.get(`${g.type}:${g.vmid}`) || null;
+    }
+
     // Sort: running first, then by numeric VMID
     guests.sort((a, b) => {
         if (a.status !== b.status) return a.status === 'running' ? -1 : 1;
@@ -131,11 +145,22 @@ async function handleProxmoxStatus(req, res) {
         'qm list 2>&1',
         'echo "=== CT LIST ==="',
         'pct list 2>&1',
+        'echo "=== GUEST IPS ==="',
+        'for id in $(qm list 2>/dev/null | awk \'NR>1 && $3=="running" {print $1}\'); do ' +
+            'ip=$(qm guest cmd $id network-get-interfaces 2>/dev/null | grep -oE \'"ip-address"[[:space:]]*:[[:space:]]*"[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+"\' | grep -v \'127\\.0\\.0\\.1\' | head -n1 | grep -oE \'[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+\'); ' +
+            'if [ -z "$ip" ]; then mac=$(qm config $id 2>/dev/null | grep -oE \'([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\' | head -n1 | tr \'[:upper:]\' \'[:lower:]\'); [ -n "$mac" ] && ip=$(ip -4 neigh show 2>/dev/null | grep -i "$mac" | awk \'{print $1}\' | head -n1); fi; ' +
+            '[ -n "$ip" ] && echo "vm:$id:$ip"; ' +
+        'done',
+        'for id in $(pct list 2>/dev/null | awk \'NR>1 {print $1}\'); do ' +
+            'ip=$(pct config $id 2>/dev/null | grep -oE \'ip=[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+\' | head -n1 | cut -d= -f2); ' +
+            '[ -z "$ip" ] && ip=$(pct exec $id -- hostname -I 2>/dev/null | awk \'{print $1}\'); ' +
+            '[ -n "$ip" ] && echo "ct:$id:$ip"; ' +
+        'done',
         'echo "=== NODE INFO ==="',
-        'hostname && uptime -p',
+        'hostname && uptime -p && hostname -I',
     ].join('; ');
 
-    const result = await executeSshCommand({ rawKeyPath: keyPath, user, ip, command: cmd, timeoutMs: 12000 });
+    const result = await executeSshCommand({ rawKeyPath: keyPath, user, ip, command: cmd, timeoutMs: 15000 });
     cleanupSafeKey(result.safeKey);
 
     if (!result.success && !result.stdout) {
@@ -156,6 +181,10 @@ async function handleProxmoxStatus(req, res) {
     const guests = parseGuests(rawOut);
     const nodeInfoPart = rawOut.split('=== NODE INFO ===')[1] || '';
     const nodeInfoLines = nodeInfoPart.trim().split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const hostIps = (nodeInfoLines[2] || ip)
+        .split(/\s+/)
+        .map((s) => s.trim())
+        .filter((s) => /^\d{1,3}(\.\d{1,3}){3}$/.test(s));
 
     return sendJson(res, 200, {
         success: true,
@@ -163,6 +192,7 @@ async function handleProxmoxStatus(req, res) {
         guests,
         hostName: nodeInfoLines[0] || ip,
         uptime: nodeInfoLines[1] || '',
+        hostIps: hostIps.length > 0 ? hostIps : [ip],
         output: rawOut,
     });
 }

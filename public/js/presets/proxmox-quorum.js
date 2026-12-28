@@ -129,9 +129,12 @@
                   `<button type="button" onclick="runPveVmAction('${g.vmid}','${g.type}','stop')" style="padding:4px 8px;border-radius:6px;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.35);color:#fca5a5;font-size:11px;font-weight:700;cursor:pointer;">⏹ Stop</button>`
                 : `<button type="button" onclick="runPveVmAction('${g.vmid}','${g.type}','start')" style="padding:4px 10px;border-radius:6px;background:rgba(16,185,129,0.18);border:1px solid rgba(16,185,129,0.45);color:#6ee7b7;font-size:11px;font-weight:700;cursor:pointer;margin-right:4px;">▶ Start</button>` +
                   `<button type="button" onclick="runPveVmAction('${g.vmid}','${g.type}','unlock')" title="Lepas lock VM jika macet" style="padding:4px 8px;border-radius:6px;background:rgba(148,163,184,0.12);border:1px solid rgba(148,163,184,0.28);color:#cbd5e1;font-size:11px;font-weight:600;cursor:pointer;">🔓 Unlock</button>`;
+            const ipBadge = g.ip
+                ? `<div style="margin-top:3px;font-family:'Fira Code',monospace;font-size:10.5px;color:#38bdf8;">IP: ${g.ip}</div>`
+                : '';
             return `<tr style="border-top:1px solid rgba(148,163,184,0.1);">
                 <td style="padding:9px 12px;font-family:'Fira Code',monospace;font-weight:700;color:#f8fafc;">${g.vmid}</td>
-                <td style="padding:9px 12px;">${typeTag}<span style="font-weight:600;">${g.name}</span></td>
+                <td style="padding:9px 12px;"><div>${typeTag}<span style="font-weight:600;">${g.name}</span></div>${ipBadge}</td>
                 <td style="padding:9px 12px;">${badge}</td>
                 <td style="padding:9px 12px;text-align:right;white-space:nowrap;">${actions}</td>
             </tr>`;
@@ -178,7 +181,8 @@
                 if (data.needsSshKey) window.toggleProxmoxConnSettings(true);
             } else {
                 const sub = document.getElementById('pve-header-subtitle');
-                if (sub) sub.textContent = `Host: ${data.hostName} (${getConnCfg().ip}) ${data.uptime ? '• ' + data.uptime : ''}`;
+                const ipsText = Array.isArray(data.hostIps) && data.hostIps.length > 0 ? data.hostIps.join(', ') : getConnCfg().ip;
+                if (sub) sub.innerHTML = `Host: <strong style="color:#e2e8f0;">${data.hostName}</strong> ${data.uptime ? '&bull; ' + data.uptime : ''}<br><span style="font-family:'Fira Code',monospace;color:#38bdf8;font-size:11px;">IP Host PVE: ${ipsText}</span>`;
                 renderOnlineNodes(data.summary || {});
                 renderGuests(data.guests || []);
                 if (data.summary?.quorate === true) {
