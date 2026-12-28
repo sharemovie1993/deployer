@@ -89,7 +89,7 @@ if (-not [string]::IsNullOrEmpty($Password)) {
     Show-Log "Menggunakan password SSH yang diberikan UI (non-interaktif via SSH_ASKPASS)..." -ForegroundColor Yellow
     $askPassScript = Join-Path $env:TEMP ("askpass-" + [guid]::NewGuid().ToString("N") + ".cmd")
     try {
-        Set-Content -Path $askPassScript -Value "@echo off`r`npowershell -NoProfile -Command `"[Console]::Out.WriteLine(`$env:_DEPLOYER_SSH_PASS)`"" -Encoding ASCII
+        Set-Content -Path $askPassScript -Value "@echo off`r`necho %_DEPLOYER_SSH_PASS%" -Encoding ASCII
         $env:_DEPLOYER_SSH_PASS = $Password
         $env:SSH_ASKPASS = $askPassScript
         $env:SSH_ASKPASS_REQUIRE = "force"

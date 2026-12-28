@@ -144,7 +144,9 @@ async function handleProxmoxFixQuorum(req, res) {
 
 /**
  * POST /api/proxmox/setup-ssh
- * One-time SSH key registration to Proxmox host using easy-setup-ssh.ps1.
+ * One-time SSH key registration to Proxmox host.
+ * Runs `pvecm expected 1` first (non-fatal) because Proxmox /root/.ssh/authorized_keys
+ * symlinks to /etc/pve/priv/authorized_keys which is read-only when cluster has no quorum!
  */
 async function handleProxmoxSetupSsh(req, res) {
     const body = await readJsonBody(req);
@@ -157,26 +159,59 @@ async function handleProxmoxSetupSsh(req, res) {
         return sendJson(res, 400, { success: false, message: 'IP Proxmox dan Password root wajib diisi.' });
     }
 
-    const psArgs = [
-        '-ExecutionPolicy', 'Bypass',
-        '-File', path.join(ROOT_DIR, 'easy-setup-ssh.ps1'),
-        '-Silent',
-        '-TargetIP', ip,
-        '-TargetUser', user,
-        '-Password', password,
-        '-KeyName', keyName,
-    ];
+    const os = require('os');
+    const fs = require('fs');
+    const { execFileSync } = require('child_process');
+    const keyFile = path.isAbsolute(keyName) ? keyName : path.join(ROOT_DIR, keyName);
 
-    const proc = spawn('powershell.exe', psArgs, { windowsHide: true });
+    let pubKey = '';
+    try {
+        pubKey = execFileSync('ssh-keygen', ['-y', '-f', keyFile], { windowsHide: true, timeout: 5000 }).toString().trim();
+    } catch (e) {
+        return sendJson(res, 400, { success: false, message: `Gagal membaca public key dari ${keyName}: ${e.message}` });
+    }
+
+    const askPassFile = path.join(os.tmpdir(), `pve_askpass_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.cmd`);
+    fs.writeFileSync(askPassFile, '@echo off\r\necho %_PVE_SSH_PASS%\r\n', 'ascii');
+
+    const remoteCmd = [
+        '(pvecm expected 1 >/dev/null 2>&1 || true)',
+        'mkdir -p /root/.ssh',
+        `(grep -qxF '${pubKey}' /root/.ssh/authorized_keys 2>/dev/null || echo '${pubKey}' >> /root/.ssh/authorized_keys)`,
+        'echo "SSH_KEY_REGISTERED_OK"',
+    ].join(' && ');
+
+    const proc = spawn(
+        'ssh',
+        [
+            '-o', 'StrictHostKeyChecking=no',
+            '-o', 'ConnectTimeout=10',
+            '-o', 'PreferredAuthentications=password,keyboard-interactive',
+            '-o', 'PubkeyAuthentication=no',
+            `${user}@${ip}`,
+            remoteCmd,
+        ],
+        {
+            windowsHide: true,
+            env: {
+                ...process.env,
+                _PVE_SSH_PASS: password,
+                SSH_ASKPASS: askPassFile,
+                SSH_ASKPASS_REQUIRE: 'force',
+                DISPLAY: 'dummy:0',
+            },
+        }
+    );
+
     let stdout = '';
     let stderr = '';
-
     proc.stdout.on('data', (d) => { stdout += d.toString(); });
     proc.stderr.on('data', (d) => { stderr += d.toString(); });
 
     proc.on('close', (code) => {
+        try { fs.unlinkSync(askPassFile); } catch {}
         const combined = (stdout + '\n' + stderr).trim();
-        if (code === 0) {
+        if (code === 0 && combined.includes('SSH_KEY_REGISTERED_OK')) {
             return sendJson(res, 200, {
                 success: true,
                 message: `SSH Key (${keyName}) berhasil dipasang ke ${user}@${ip}! Kini tombol Fix Quorum bisa dipakai 1-klik tanpa password.`,
@@ -191,6 +226,7 @@ async function handleProxmoxSetupSsh(req, res) {
     });
 
     proc.on('error', (err) => {
+        try { fs.unlinkSync(askPassFile); } catch {}
         return sendJson(res, 500, { success: false, message: 'Gagal menjalankan setup SSH: ' + err.message });
     });
 }
